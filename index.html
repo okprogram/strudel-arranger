@@ -2410,7 +2410,7 @@ const Engine = {
     const ctx = this.ctx;
     const origConnect = AudioNode.prototype.connect;
     const input = new GainNode(ctx);
-    const out = new GainNode(ctx, { gain: 0.9 });
+    const out = new GainNode(ctx, { gain: App.volume }); // the Volume slider in the ··· menu, also when it was moved before the first sound
     const analyser = new AnalyserNode(ctx, { fftSize: 1024, smoothingTimeConstant: 0.6 });
     origConnect.call(input, out);
     origConnect.call(out, ctx.destination);
@@ -7999,7 +7999,7 @@ const App = {
           h('a', { href: 'https://strudel.cc', target: '_blank', rel: 'noopener' }, 'Strudel'),
           ' by Felix Roos, Alex McLean and contributors (source at ',
           h('a', { href: 'https://codeberg.org/uzu/strudel', target: '_blank', rel: 'noopener' }, 'codeberg.org/uzu/strudel'),
-          ') and on CodeMirror. This page is its own source: view the file to read or change it.',
+          ') and on CodeMirror; personal links use noble-curves by Paul Miller and qrcode-generator by Kazuhiko Arase. This page is its own source: view the file to read or change it.',
           Env.hosted ? ' This hosted copy cannot reach other sites, so it carries only a small built-in drum kit besides the synths; the downloadable page loads the full Strudel sample library.' : '',
         ),
       ],
