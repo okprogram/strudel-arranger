@@ -2480,13 +2480,33 @@ const Engine = {
   },
 
   audioInit: null,
+  wantsSound: false, // true once the person has asked for sound: from then on any tap may wake it (see App.wire)
+  /**
+   * Wake the sound. Call it first thing in a tap or key press that should make sound, before anything is awaited:
+   * Safari on iPhone only lets sound start while the tap still counts as the person's own action, and it puts the
+   * sound back to sleep when the phone locks or another app takes over.
+   */
+  unlock() {
+    this.wantsSound = true;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    try {
+      const p = ctx.resume();
+      if (p && p.catch) p.catch(() => {});
+    } catch {
+      /* the next tap tries again */
+    }
+  },
   async audioReady() {
     if (this.ctx.state !== 'running') {
-      try {
-        await this.ctx.resume();
-      } catch {
-        /* needs a click; the caller is one */
-      }
+      this.wantsSound = true;
+      // Asked outside a tap, Safari on iPhone does not refuse: it just never answers. So wait a moment, not forever.
+      const woke = this.ctx.resume().then(
+        () => true,
+        () => false,
+      );
+      await Promise.race([woke, new Promise((r) => setTimeout(r, 2500))]);
+      if (this.ctx.state !== 'running') throw new Error('the sound has not woken up yet. Tap Play once more.');
     }
     if (!this.audioInit) this.audioInit = webaudio.initAudio({}).catch((err) => console.warn(err));
     await this.audioInit;
@@ -6399,6 +6419,19 @@ const App = {
   // ── wiring ──
   wire() {
     const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
+    // iPhone: sound can only be started from inside a tap, and a locked phone puts it back to sleep (Engine.unlock).
+    // So a tap that is about to make sound wakes it before anything else happens, and once sound has been asked
+    // for, any tap or key wakes it again. Other taps leave it alone: waking it stops music playing in another app.
+    const starts = '#btn-play, #btn-rec, #btn-update, #btn-export, .menu, .dlg';
+    const wake = (e) => {
+      const t = e.target;
+      const key = e.type === 'keydown' && (e.key === ' ' || e.key === 'Enter'); // Space plays, Ctrl/⌘ Enter runs
+      if (Engine.wantsSound || key || (t && t.closest && t.closest(starts))) Engine.unlock();
+    };
+    for (const ev of ['click', 'touchend', 'keydown']) document.addEventListener(ev, wake, true);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Engine.wantsSound) Engine.unlock();
+    });
     on('#btn-play', 'click', () => this.togglePlay());
     on('#btn-stop', 'click', () => this.stop(true));
     on('#btn-rec', 'click', () => this.toggleRec());
@@ -6430,7 +6463,7 @@ const App = {
     });
     on('#btn-peek', 'click', () => this.setPanel('timeline', !project.view.peek));
     on('#btn-code', 'click', () => this.setPanel('code', project.view.code === false));
-    on('#btn-update', 'click', () => this.update(this.selId, false));
+    on('#btn-update', 'click', () => this.update(this.selId, true)); // as its tooltip and the keyboard shortcut say: it starts the song if nothing is playing
     on('#btn-audition', 'click', () => this.toggleAudition());
     on('#btn-log', 'click', () => this.logDialog());
     on('#btn-log-x', 'click', () => ($('#logbar').hidden = true));
