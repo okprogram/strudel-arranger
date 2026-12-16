@@ -940,41 +940,30 @@ function corporateProject() {
   const mk = (name, color, code, clips) => newElement({ name, color, code, clips });
   p.elements = [
     mk(
-      'muted guitar',
-      COLORS[5],
-      'n("0 2 4 2 0 2 4 7").add(n("<0 4 5 3>")).scale("C3:major")\n  .s("square").lpf(1400).decay(.1).sustain(0).gain(.55).pan(.35)',
-      [[0, 24], [28, 40]],
-    ),
-    mk(
       'warm pad',
       COLORS[4],
-      'n("<[0,2,4] [-3,-1,1] [-2,0,2] [-4,-2,0]>").scale("C4:major")\n  .s("sawtooth").lpf(600).attack(.4).release(.8).gain(.16).room(.5)',
-      [[4, 44]],
+      'note("<[c3,g3,e4] [d3,a3,f4] [a2,e3,c4]!2>")\n  .s("square").lpf(700).attack(.05).release(.3).gain(.18).room(.3)',
+      [[0, 32]],
     ),
     mk(
-      'uplifting piano',
-      COLORS[0],
-      'n("<[0,2,4,7] [-3,-1,1,4] [-2,0,2,5] [-4,-2,0,3]>").scale("C4:major").struct("x ~ x ~ x ~ x x")\n  .s("triangle").decay(.35).sustain(0).gain(.3).room(.4)',
-      [[8, 44]],
-    ),
-    mk('team claps', COLORS[1], 's("~ cp ~ cp").gain(.5).room(.2)', [[8, 24], [28, 40]]),
-    mk('shaker', COLORS[8], 's("sh*16").gain("[.3 .15 .22 .15]*4")', [[12, 24], [28, 40]]),
-    mk('kick', COLORS[9], 's("bd*4").gain(.5)', [[16, 24], [28, 40]]),
-    mk(
-      'bass',
-      COLORS[6],
-      'n("<0 4 5 3>").scale("C2:major").struct("x*8")\n  .s("sawtooth").lpf(500).decay(.15).sustain(.2).gain(.36)',
-      [[16, 24], [28, 40]],
-    ),
-    mk(
-      'inspiring bells',
+      'pluck',
       COLORS[3],
-      'n("<[4 ~ 2 4 ~ 2 0 ~] [1 ~ 4 ~ 6 ~ 4 ~] [2 ~ 0 2 ~ 5 4 ~] [3 ~ 2 ~ 0 ~ ~ ~]>").scale("C5:major")\n  .s("sine").fm(.8).fmh(4).decay(.5).sustain(0).gain(.3).room(.6).delay(.3)',
-      [[16, 40]],
+      'note("<[e4 a4 g4 e4 g4] [e4 a4 g4 e4 d4] [e4 a4 g4 e4 g4] [e4 a4 g4 c5 a4]>").add(note("0,12"))\n  .struct("~ ~ x ~ ~ x ~ ~ x ~ ~ x ~ ~ x ~")\n  .s("triangle").fm(4).fmh(11).fmdecay(.05).fmsustain(0).decay(.14).sustain(0).gain(.32)\n  .delay(.4).delaytime(.25).delayfeedback(.2)',
+      [[0, 32]],
     ),
+    mk('kick', COLORS[9], 's("bd*4").lpf(600).gain(.7)\n  .duck("2").duckattack(.2).duckdepth(.7)', [[4, 16], [20, 28]]),
+    mk('deep bass', COLORS[6], 'note("<c2 d2 a1!2>")\n  .s("sawtooth").lpf(220).gain(.45).orbit(2)', [[7, 16], [19, 28]]),
+    mk('offbeat hats', COLORS[8], 's("[~ hh]*4").gain(.45)', [[8, 16], [20, 28]]),
+    mk('team claps', COLORS[1], 's("~ cp ~ cp").gain(.18).room(.2)', [[12, 16], [24, 28]]),
   ];
   return p;
 }
+
+/**
+ * Fingerprints of demo songs as earlier versions shipped them. A copy nobody changed is the old demo, not the
+ * person's work, so it becomes today's version; see Library.refreshDemos.
+ */
+const OLD_DEMOS = [{ sigs: ['1.1vw4nj4mebv'], make: corporateProject }]; // Corporate music as first written (ukulele-style), Dec 2026
 
 function starterProject(name) {
   const p = blankProject();
@@ -1262,6 +1251,28 @@ const Library = {
       this.add(p);
     }
     if (changed) this.write(this.DEMOS, JSON.stringify(had));
+  },
+  /**
+   * A demo song that has been rewritten since: a copy nobody changed becomes the new one, under the same id so the
+   * person's other devices follow. One that was worked on is their song now and stays exactly as it is.
+   * Returns the ids that were replaced.
+   */
+  refreshDemos() {
+    const done = [];
+    const all = this.index();
+    for (const e of all) {
+      const old = OLD_DEMOS.find((d) => d.sigs.includes(e.ls));
+      if (!old) continue;
+      const p = old.make();
+      p.pid = e.id;
+      const ser = serializeProject(p);
+      if (!this.write(this.slot(e.id), JSON.stringify(ser))) continue;
+      Object.assign(e, { name: p.name, updated: Date.now(), ls: Sync.sigOf(ser) }); // sh stays: to the account this is a change made here
+      if (p.origin) e.origin = p.origin;
+      done.push(e.id);
+    }
+    if (done.length && this.write(this.INDEX, JSON.stringify(all))) Sync.poke();
+    return done;
   },
   /** A name no other project has: "Untitled", "Untitled 2", ... */
   freeName(base) {
@@ -6229,6 +6240,7 @@ const App = {
     }
     Library.save(project); // so the demo songs below line up after the project that is open
     Library.seedDemos(firstVisit);
+    if (Library.refreshDemos().includes(project.pid)) project = Library.load(project.pid) || project; // the open song was an old demo
     const arrived = await this.fromLink(); // the page was opened from a project link
     const code = !Env.hosted && Relay.works() ? Relay.fromAddress() : null; // ... or from a personal link
     let joined = false;
