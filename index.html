@@ -57,7 +57,7 @@
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
   --head-w: 300px;
   --row-h: 44px;
-  --ruler-h: 28px;
+  --ruler-h: 32px;
   --foreground: #edf0f7; /* read by Strudel's pattern highlighting */
   --background: #0d1018;
 }
@@ -181,7 +181,7 @@ kbd {
 
 /* ---------- arrangement ---------- */
 #arr-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg); }
-#arr-tools {
+#arr-tools-unused {
   display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line);
   background: var(--bg-2); flex-wrap: wrap;
 }
@@ -199,9 +199,22 @@ kbd {
 #heads { position: sticky; left: 0; z-index: 4; background: var(--bg-2); border-right: 1px solid var(--line); width: var(--head-w); }
 #heads-corner {
   position: sticky; top: 0; z-index: 5; height: var(--ruler-h); background: var(--bg-2);
-  border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 12px;
+  border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 5px; padding: 0 8px 0 12px;
   color: var(--ink-3); font: 500 11px var(--font-mono); font-variant-numeric: tabular-nums;
 }
+#song-info { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.snap-lab { font: 500 11px var(--font-ui); color: var(--ink-3); }
+#heads-corner select { height: 22px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--bg-3); color: var(--ink-2); padding: 0 2px; font: 500 11px var(--font-ui); }
+#heads-corner .zoom { gap: 3px; }
+#heads-corner .btn { height: 22px; width: 22px; min-height: 0; padding: 0; border-radius: 5px; font-size: 13px; line-height: 1; }
+/* a new element goes where it will appear: under the last one */
+.trk-add {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: var(--row-h); padding: 0 12px 0 22px; border: 0; background: transparent;
+  color: var(--ink-3); font: 500 13px var(--font-ui); text-align: left;
+}
+.trk-add i { width: 22px; height: 22px; border-radius: 50%; border: 2px dashed var(--line-2); display: grid; place-items: center; font-style: normal; font-size: 15px; line-height: 1; flex: none; }
+.trk-add:hover { color: var(--ink); background: var(--bg-3); }
+.trk-add:hover i { border-color: var(--ink-3); }
 #tl-wrap { position: relative; overflow: clip; }
 #tl-stick { position: sticky; top: 0; left: var(--head-w); width: 0; height: 0; z-index: 1; }
 #tl, #tl-over { position: absolute; top: 0; left: 0; display: block; }
@@ -313,9 +326,10 @@ kbd {
 .swatches button { width: 20px; height: 20px; border-radius: 50%; padding: 0; border: 2px solid transparent; }
 .swatches button:hover { border-color: var(--ink); background: var(--c); }
 
-.scrim { position: absolute; inset: 0; background: rgba(5, 7, 12, .7); display: grid; place-items: center; padding: 16px; }
+/* flex, not grid: a grid row would size itself to the dialog's full contents and push a long dialog off the screen */
+.scrim { position: absolute; inset: 0; background: rgba(5, 7, 12, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .dlg {
-  width: min(680px, 100%); max-height: min(86vh, 100%); display: flex; flex-direction: column;
+  width: min(680px, 100%); max-height: 86vh; max-height: min(86dvh, 100%); min-height: 0; display: flex; flex-direction: column;
   background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
 }
 .dlg.wide { width: min(880px, 100%); }
@@ -374,6 +388,11 @@ kbd {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 99px;
   border: 1px solid var(--line-2); background: transparent; color: var(--ink-3); font: 500 12px var(--font-mono); white-space: nowrap;
 }
+.lamp-add {
+  width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px dashed var(--line-2);
+  background: none; color: var(--ink-3); font: 500 15px/1 var(--font-ui); cursor: pointer; padding: 0;
+}
+.lamp-add:hover { color: var(--ink); border-color: var(--ink-3); background: var(--bg-3); }
 .lamp i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); opacity: .22; flex: none; }
 .lamp:hover { color: var(--ink); border-color: var(--ink-3); }
 .lamp.on { color: var(--ink); border-color: color-mix(in srgb, var(--c) 62%, transparent); background: color-mix(in srgb, var(--c) 13%, transparent); }
@@ -411,7 +430,8 @@ kbd {
 @media (max-width: 520px) {
   #bar { gap: 7px 8px; padding: 8px 10px; }
   .brand-name { display: none; }
-  .bar-right { gap: 6px; flex: 1 1 100%; justify-content: flex-end; }
+  .bar-right { gap: 6px; flex: 1 1 100%; min-width: 0; justify-content: flex-end; }
+  .bar-right > .btn:not(.proj-btn) { flex: none; }
   .proj-btn { max-width: none; flex: 1 1 auto; min-width: 0; justify-content: flex-start; }
   .proj-btn svg { margin-left: auto; }
   .transport { gap: 6px; flex-wrap: nowrap; justify-content: space-between; }
@@ -509,7 +529,6 @@ kbd {
 .menu .menu-row select, .menu .menu-row input[type="number"] { height: 26px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg-3); color: var(--ink); padding: 0 6px; }
 .menu-range { width: 110px; accent-color: var(--gold); }
 #logbar #btn-log-x { text-decoration: none; font-size: 14px; line-height: 1; }
-#code-head #btn-peek { margin-left: auto; }
 
 /* ---------- your other devices ---------- */
 .devices p { margin: 0 0 9px; }
@@ -523,8 +542,33 @@ kbd {
 .dev-code { font: 700 17px var(--font-mono); letter-spacing: .04em; color: var(--ink); user-select: all; }
 @media (max-width: 520px) {
   #code-head #lamps { flex-basis: 100%; }
-  #code-head #btn-peek { margin-left: 0; }
-  #code-head #btn-update { margin-left: auto; }
+}
+
+/* ---------- what is on screen: timeline, code, beat grid, each on its own switch ---------- */
+.panel-switch { display: inline-flex; gap: 6px; margin-left: auto; }
+#code-head #btn-peek { margin-left: 0; }
+#app.code-hidden #code-body { display: none; }
+#app.code-hidden #grid-pane { flex: 1; max-height: none; border-top: 0; }
+/* code hidden and no pads: the timeline has the room to itself */
+#app.code-mode.code-peek.code-hidden:not(.grid-open) { grid-template-rows: auto minmax(0, 1fr) auto; }
+#app.code-mode.code-peek.code-hidden:not(.grid-open) #split { display: none; }
+
+/* Run sits with the code it runs, bottom right, with a word beside it when there is something to say */
+#run-dock { position: absolute; right: 16px; bottom: 14px; z-index: 3; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); pointer-events: none; }
+#run-dock > * { pointer-events: auto; }
+#app.code-mode #run-dock #code-status { order: 0; flex: 0 1 auto; max-width: 56ch; }
+#run-dock .status { padding: 6px 10px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line-2); box-shadow: 0 6px 18px rgb(0 0 0 / .35); white-space: normal; }
+#run-dock .btn { height: 36px; padding: 0 14px; font-size: 14px; flex: none; box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
+
+/* the pattern the cursor is in, tinted in its own colour, while the timeline or the pads are open */
+.cm-line.cm-blk { background: color-mix(in srgb, var(--blk) 9%, transparent); box-shadow: inset 3px 0 0 var(--blk); }
+@media (max-width: 760px) {
+  #song-info { display: none; }
+}
+@media (max-width: 520px) {
+  .brand { display: none; } /* a phone has no room for a row that holds only the mark */
+  .panel-switch { margin-left: 0; }
+  #run-dock { right: 10px; bottom: 10px; }
 }
 </style>
 </head>
@@ -563,24 +607,22 @@ kbd {
   </header>
 
   <section id="arr-pane" aria-label="Timeline">
-    <div id="arr-tools">
-      <button id="btn-add" class="btn btn-small">+ Element</button>
-      <span class="tools-gap"></span>
-      <label class="tool">Snap
-        <select id="sel-snap" aria-label="Grid snap">
-          <option value="4">4 bars</option><option value="2">2 bars</option><option value="1" selected>1 bar</option>
-          <option value="0.5">1/2 bar</option><option value="0.25">1/4 bar</option>
-        </select>
-      </label>
-      <span class="zoom">
-        <button id="btn-zoom-out" class="btn btn-small btn-icon" title="Zoom out (Ctrl + wheel)" aria-label="Zoom out">−</button>
-        <button id="btn-zoom-in" class="btn btn-small btn-icon" title="Zoom in (Ctrl + wheel)" aria-label="Zoom in">+</button>
-      </span>
-    </div>
     <div id="arr">
       <div id="arr-size">
         <div id="heads">
-          <div id="heads-corner"><span id="song-info"></span></div>
+          <div id="heads-corner">
+            <span id="song-info"></span>
+            <span class="tools-gap"></span>
+            <label class="snap-lab" for="sel-snap">Snap</label>
+            <select id="sel-snap" title="Snap: clips you draw or move land on this grid">
+              <option value="4">4 bars</option><option value="2">2 bars</option><option value="1" selected>1 bar</option>
+              <option value="0.5">1/2 bar</option><option value="0.25">1/4 bar</option>
+            </select>
+            <span class="zoom">
+              <button id="btn-zoom-out" class="btn btn-icon" title="Zoom out (Ctrl + wheel)" aria-label="Zoom out">−</button>
+              <button id="btn-zoom-in" class="btn btn-icon" title="Zoom in (Ctrl + wheel)" aria-label="Zoom in">+</button>
+            </span>
+          </div>
           <div id="heads-list"></div>
         </div>
         <div id="tl-wrap">
@@ -598,15 +640,19 @@ kbd {
   <section id="code-pane" aria-label="Code">
     <div id="code-head">
       <div id="lamps" class="lamps" role="group" aria-label="Patterns in the script"></div>
-      <span id="code-status" class="status" role="status"></span>
-      <span class="tools-gap"></span>
-      <button id="btn-peek" class="chip chip-small" aria-pressed="false" title="Timeline: draw where each pattern plays. It is the same thing as the timeline block in the code.">Timeline</button>
-      <button id="btn-grid" class="chip chip-small" aria-pressed="false" title="Beat grid: pads you tap on and off to program a looping beat. Each row is a .struct(&quot;x ~ x ~&quot;) in the code.">Beat grid</button>
-      <button id="btn-update" class="btn btn-small btn-accent" title="Run the code"><span id="update-label">Run</span> <kbd id="update-kbd">Ctrl ↵</kbd></button>
+      <div id="panel-switch" class="panel-switch" role="group" aria-label="Show">
+        <button id="btn-peek" class="chip chip-small" aria-pressed="false" title="Show or hide the timeline: draw where each pattern plays. It is the same thing as the timeline block in the code.">Timeline</button>
+        <button id="btn-code" class="chip chip-small" aria-pressed="true" title="Show or hide the code">Code</button>
+        <button id="btn-grid" class="chip chip-small" aria-pressed="false" title="Show or hide the beat grid: pads you tap on and off to program a looping beat. Each row is a .struct(&quot;x ~ x ~&quot;) in the code.">Beat grid</button>
+      </div>
     </div>
     <div id="code-body">
       <canvas id="test-canvas"></canvas>
       <div id="editor-host"></div>
+      <div id="run-dock">
+        <span id="code-status" class="status" role="status"></span>
+        <button id="btn-update" class="btn btn-accent" title="Run the code"><span id="update-label">Run</span> <kbd id="update-kbd">Ctrl ↵</kbd></button>
+      </div>
     </div>
     <section id="grid-pane" aria-label="Beat grid" hidden>
       <div id="grid-head">
@@ -4353,6 +4399,31 @@ const nowField = cmState.StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** The pattern being worked on: its lines carry a tint and a bar in its colour. */
+const setBlock = StateEffect.define();
+const blockField = cmState.StateField.define({
+  create: () => Decoration.none,
+  update(set, tr) {
+    set = set.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(setBlock)) continue;
+      const v = e.value;
+      const doc = tr.state.doc;
+      if (!v || v.from > doc.length) {
+        set = Decoration.none;
+        continue;
+      }
+      const a = doc.lineAt(v.from).number;
+      const b = doc.lineAt(Math.min(v.to, doc.length)).number;
+      const ranges = [];
+      for (let n = a; n <= b; n++) ranges.push(Decoration.line({ class: 'cm-blk', attributes: { style: `--blk:${v.color}` } }).range(doc.line(n).from));
+      set = Decoration.set(ranges, true);
+    }
+    return set;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const repaintLabels = StateEffect.define();
 
 /** Code view: every label wears its pattern's colour, and fades as soon as an underscore mutes it. */
@@ -4393,7 +4464,7 @@ const labelPaint = ViewPlugin.fromClass(
 const editorTheme = EditorView.theme(
   {
     '&': { color: 'var(--ink)', backgroundColor: 'transparent', height: '100%', fontSize: '14px' },
-    '.cm-content': { fontFamily: 'var(--font-mono)', caretColor: 'var(--gold)', padding: '12px 0 48px' },
+    '.cm-content': { fontFamily: 'var(--font-mono)', caretColor: 'var(--gold)', padding: '12px 0 76px' },
     '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.7', overflow: 'auto' },
     '.cm-line': { padding: '0 14px 0 6px' },
     '&.cm-focused': { outline: 'none' },
@@ -4495,7 +4566,7 @@ const Editor = {
           scm.flashField,
           visualField,
           sliderPlugin(id),
-          id === DOC_ID ? [labelPaint, nowField] : [],
+          id === DOC_ID ? [labelPaint, nowField, blockField] : [],
           this.completion.of(this.completionExt()),
           scm.extensions.isTooltipEnabled(true),
           Prec.highest(
@@ -4524,6 +4595,7 @@ const Editor = {
           ]),
           EditorView.lineWrapping,
           EditorView.updateListener.of((u) => {
+            if (id === DOC_ID && (u.selectionSet || u.docChanged)) App.cursorMoved();
             if (!u.docChanged) return;
             const viaSlider = u.transactions.every((t) => !t.docChanged || t.annotation(fromSlider));
             App.codeChanged(id, u.state.doc.toString(), viaSlider);
@@ -4654,6 +4726,17 @@ const Editor = {
     } catch (err) {
       console.warn('editor widgets', err);
     }
+  },
+
+  /** Tint one pattern's lines ({ from, to, color }), or none. */
+  markBlock(range) {
+    const v = this.views.get(DOC_ID);
+    if (!v) return;
+    const shown = v.view.state.field(blockField).size;
+    const key = range ? `${range.from}:${range.to}:${range.color}` : '';
+    if (range ? key === this.blockKey && shown : !shown) return;
+    this.blockKey = key;
+    v.view.dispatch({ effects: setBlock.of(range) });
   },
 
   markNow(spans) {
@@ -5165,6 +5248,31 @@ const CodeMode = {
       }
       return JSON.stringify(clips) === JSON.stringify(Clips.norm(el.clips));
     });
+  },
+
+  /**
+   * The pattern blocks of the text as it stands, run or not: [{ from, to, el }], from the start of the label's line
+   * to the end of the pattern. Undefined while the text does not parse.
+   */
+  live() {
+    const text = this.text;
+    let p;
+    try {
+      p = this.parse(text);
+    } catch {
+      return undefined;
+    }
+    const match = this.dirty() || !this.parsed || this.blockEls.length !== p.blocks.length ? this.matchBlocks(p) : this.blockEls;
+    const lineStart = (pos) => text.lastIndexOf('\n', pos - 1) + 1;
+    return p.blocks.map((b, i) => ({ from: lineStart(b.labelStart), to: b.start + b.code.length, el: match[i] || null }));
+  },
+  blockAt(pos) {
+    const bs = this.live();
+    return bs ? bs.find((b) => pos >= b.from && pos <= b.to) || null : undefined;
+  },
+  rangeOf(el) {
+    const bs = this.live();
+    return bs ? bs.find((b) => b.el === el) || null : null;
   },
 
   // ── running the script ──
@@ -5920,11 +6028,7 @@ const BeatGrid = {
 
   // ── the panel ──
   toggle(open = !project.view.grid) {
-    project.view.grid = !!open;
-    this.seen = null;
-    App.syncControls();
-    this.sync(true);
-    Store.save();
+    App.setPanel('grid', open);
   },
 
   init() {
@@ -6295,7 +6399,6 @@ const App = {
     on('#btn-export', 'click', () => this.exportDialog());
     on('#btn-project', 'click', (e) => this.projectMenu(e.currentTarget));
     on('#btn-more', 'click', (e) => this.moreMenu(e.currentTarget));
-    on('#btn-add', 'click', (e) => this.addMenu(e.currentTarget));
     on('#btn-setup', 'click', () => this.select(SETUP_ID));
     on('#btn-zoom-in', 'click', () => TL.zoom(1.3));
     on('#btn-zoom-out', 'click', () => TL.zoom(1 / 1.3));
@@ -6313,12 +6416,8 @@ const App = {
       this.syncControls();
       Store.save();
     });
-    on('#btn-peek', 'click', () => {
-      project.view.peek = !project.view.peek;
-      this.syncControls();
-      TL.layout();
-      Store.save();
-    });
+    on('#btn-peek', 'click', () => this.setPanel('timeline', !project.view.peek));
+    on('#btn-code', 'click', () => this.setPanel('code', project.view.code === false));
     on('#btn-update', 'click', () => this.update(this.selId, false));
     on('#btn-audition', 'click', () => this.toggleAudition());
     on('#btn-log', 'click', () => this.logDialog());
@@ -6585,14 +6684,59 @@ const App = {
     }
   },
 
+  // ── panels ──
+  /** Timeline, code and beat grid are three panels, each shown or hidden. One of them always stays. */
+  setPanel(which, on) {
+    const v = project.view;
+    if (which === 'timeline') v.peek = !!on;
+    else if (which === 'code') v.code = !!on;
+    else v.grid = !!on;
+    if (!v.peek && !v.grid && v.code === false) {
+      if (which === 'code') v.peek = true; // hiding the code is for seeing the song laid out
+      else v.code = true;
+    }
+    BeatGrid.seen = null;
+    this.syncControls();
+    BeatGrid.sync(true);
+    TL.layout();
+    const doc = Editor.views.get(DOC_ID);
+    if (doc) doc.view.requestMeasure();
+    this.focusBlock();
+    Store.save();
+  },
+
+  cursorMoved() {
+    cancelAnimationFrame(this.blkRaf);
+    this.blkRaf = requestAnimationFrame(() => this.focusBlock());
+  },
+
+  /** While a panel is open beside the code: tint the pattern the cursor is in, and mark its row in the timeline. */
+  focusBlock() {
+    if (!CodeMode.on()) return;
+    const doc = Editor.views.get(DOC_ID);
+    if (!doc) return;
+    const v = project.view;
+    const on = (v.peek || v.grid) && v.code !== false;
+    const hit = on ? CodeMode.blockAt(doc.view.state.selection.main.head) : null;
+    if (hit === undefined) return; // the text does not parse just now: the mark stays where it was
+    Editor.markBlock(hit ? { from: hit.from, to: hit.to, color: hit.el ? hit.el.color : Skin.v('--gold') } : null);
+    if (hit && hit.el && hit.el.id !== this.selId) {
+      this.selId = hit.el.id;
+      for (const [k, ref] of this.heads) ref.row.classList.toggle('sel', k === this.selId);
+      TL.dirty = true;
+    }
+  },
+
   // ── elements ──
   select(id) {
     this.selId = id;
     if (CodeMode.on()) {
       // one script for everything: jump to that pattern instead of opening its own editor
       for (const [k, ref] of this.heads) ref.row.classList.toggle('sel', k === id);
-      const i = CodeMode.blockEls.findIndex((e) => e.id === id);
-      if (i >= 0 && !CodeMode.dirty() && CodeMode.parsed && CodeMode.parsed.blocks[i] && $('#app').classList.contains('code-peek')) Editor.reveal(CodeMode.parsed.blocks[i].labelStart);
+      const el = elementById(id);
+      const r = el && project.view.peek && project.view.code !== false ? CodeMode.rangeOf(el) : null;
+      if (r) Editor.reveal(r.from); // the cursor lands in its code, which tints it (focusBlock)
+      this.focusBlock();
       TL.dirty = true;
       return;
     }
@@ -6868,9 +7012,7 @@ const App = {
     lamps.textContent = '';
     this.heads.clear();
     if (!project.elements.length) lamps.append(h('span', { class: 'lamps-empty' }, 'No patterns yet. Write one below: a label, a colon, a pattern.'));
-    if (!project.elements.length) {
-      list.append(h('div', { class: 'heads-empty' }, 'No elements yet. Add one, or import Strudel code.'));
-    }
+    if (!project.elements.length) list.append(h('div', { class: 'heads-empty' }, 'No elements yet.'));
     project.elements.forEach((el, i) => {
       const stopEv = (fn) => (e) => {
         e.stopPropagation();
@@ -6927,6 +7069,13 @@ const App = {
       this.heads.set(el.id, { row, live, dot: live.firstChild, name, flag, m, s, lamp, lampDot: lamp.firstChild, led: 0, shown: -1 });
       this.refreshHead(el.id);
     });
+    // a new element goes where it will appear: under the last one
+    const addTip = 'Add an element: a blank one, a starting point, or Strudel code you paste in';
+    const add = h('button', { class: 'trk-add', title: addTip, onclick: () => this.addMenu(add) }, h('i', { 'aria-hidden': 'true' }, '+'), 'Add element');
+    list.append(add);
+    // with the timeline closed the lamps are the list, so the same button ends that row
+    const addLamp = h('button', { class: 'lamp-add', title: addTip, 'aria-label': 'Add element', onclick: () => this.addMenu(addLamp) }, '+');
+    lamps.append(addLamp);
     this.songInfo();
   },
 
@@ -7006,6 +7155,9 @@ const App = {
     $('#btn-peek').setAttribute('aria-pressed', String(!!project.view.peek));
     $('#btn-grid').setAttribute('aria-pressed', String(BeatGrid.isOpen()));
     $('#grid-pane').hidden = !BeatGrid.isOpen();
+    $('#app').classList.toggle('grid-open', BeatGrid.isOpen());
+    $('#app').classList.toggle('code-hidden', code && project.view.code === false);
+    $('#btn-code').setAttribute('aria-pressed', String(project.view.code !== false));
     $('#update-label').textContent = code ? 'Run' : 'Update';
     $('#btn-update').title = code ? `Run the whole script (${RUN_KEYS}). Starts playing if nothing is.` : `Run this element's code (${RUN_KEYS})`;
     $('#btn-rec').title = code
@@ -7985,9 +8137,10 @@ const App = {
       title: 'How it works',
       wide: true,
       body: [
-        h('p', null, h('b', null, 'The code is the song.'), ' It is one Strudel script, as on strudel.cc. Every pattern has a label, such as kick: or $:. Type an underscore in front of a label to mute it, delete it to bring the pattern back, then run. The coloured lamps above the code do the same with a click. While it plays, the change waits for the next bar so it lands in time.'),
+        h('p', null, h('b', null, 'The code is the song.'), ' It is one Strudel script, as on strudel.cc. Every pattern has a label, such as kick: or $:. Type an underscore in front of a label to mute it, delete it to bring the pattern back, then run: the Run button sits in the bottom right corner of the code. The coloured lamps above the code do the same with a click. While it plays, the change waits for the next bar so it lands in time.'),
+        h('p', null, h('b', null, 'Timeline, Code, Beat grid.'), ' The three buttons at the right show or hide the three panels, in the order they sit on screen. Any mix works, and one always stays. While the timeline or the pads are open beside the code, the pattern your cursor is in is tinted in its colour, and clicking a pattern in the timeline jumps to its code.'),
         h('p', null, h('b', null, 'Record'), ' captures that performance. When you stop, a timeline block appears at the top of the script: one row per pattern, one step per bar, 1 plays and 0 rests. It is ordinary Strudel, so you can edit the rows by hand and the script still runs on strudel.cc. Delete the block to go back to switching by hand.'),
-        h('p', null, h('b', null, 'Timeline'), ' opens that block as rows of clips above the code: drag along a row to draw, drag a clip to move it, drag its edges to resize, double-click or Alt-drag to erase. Drawing and typing change the same thing.'),
+        h('p', null, h('b', null, 'Timeline'), ' opens that block as rows of clips above the code: drag along a row to draw, drag a clip to move it, drag its edges to resize, double-click or Alt-drag to erase. Drawing and typing change the same thing. Add element, under the last row, makes a new pattern: blank, from a starting point, or from Strudel code you paste in.'),
         h('p', null, h('b', null, 'Beat grid'), ' opens pads below the code: tap them on and off to program a looping beat, one row per sound. Each row is a line such as s("bd").struct("x ~ ~ ~ x ~ ~ ~"); tapping a pad rewrites that step and you hear it at once, and typing an x lights the pad. Slide across pads to fill a run. Every pattern with such rows shows at once, and the names at the top hide or show each one. The row name changes the sound, + Row adds one, and Steps sets how finely a bar is divided.'),
         h('p', null, Sync.helpText()),
         h('p', null, 'New to Strudel? ', h('a', { href: 'https://strudel.cc/learn/', target: '_blank', rel: 'noopener' }, 'The Strudel documentation'), ' explains the language, with examples you can paste straight in.'),
