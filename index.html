@@ -145,6 +145,10 @@ kbd {
 .tempo input::-webkit-outer-spin-button, .tempo input::-webkit-inner-spin-button { -webkit-appearance: none; }
 .tempo input:focus { outline: none; }
 .tempo:focus-within { border-color: var(--gold); }
+.tempo.beats { gap: 3px; }
+.tempo.beats input { width: 20px; }
+/* too narrow for it in the bar: there it is found under the three dots instead */
+@media (max-width: 420px) { .tempo.beats { display: none; } }
 
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; height: 34px; }
 .seg button { border: 0; background: var(--bg-3); padding: 0 12px; color: var(--ink-2); font-weight: 500; }
@@ -260,6 +264,10 @@ kbd {
 
 /* ---------- splitter ---------- */
 #split { background: var(--bg-2); border-block: 1px solid var(--line); cursor: row-resize; position: relative; }
+/* dragging the divider, or along the timeline, never selects anything: a selected canvas is painted over in blue */
+#split, #tl-wrap, #tl, #tl-over { user-select: none; -webkit-user-select: none; }
+#split { touch-action: none; }
+body.dragging, body.dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: row-resize !important; }
 #split::after { content: ""; position: absolute; left: 50%; top: 2px; width: 36px; height: 1px; margin-left: -18px; background: var(--line-2); box-shadow: 0 2px 0 var(--line-2); }
 
 /* ---------- code pane ---------- */
@@ -333,6 +341,11 @@ kbd {
   background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
 }
 .dlg.wide { width: min(880px, 100%); }
+/* a dialog with tabs keeps one size: the tabs and the buttons stay under the pointer when you switch between them */
+.dlg.fixed { height: 640px; }
+.dlg.fixed .dlg-body { flex: 1 1 auto; min-height: 0; }
+.tab-page { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; }
+.dlg.fixed .codebox { flex: 1 1 auto; min-height: 120px; resize: none; }
 .dlg-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px 10px; }
 .dlg-head h2 { margin: 0; font: 700 21px/1.2 var(--font-display); letter-spacing: -.02em; flex: 1; text-wrap: balance; }
 .dlg-x { border: 0; background: transparent; color: var(--ink-3); font-size: 20px; line-height: 1; width: 28px; height: 28px; border-radius: 6px; }
@@ -448,6 +461,7 @@ kbd {
   .lamp { height: 32px; padding-inline: 10px 13px; }
   input[type="text"], input[type="number"], select, textarea { font-size: 16px !important; }
   .tempo input { width: 46px; }
+  .tempo.beats input { width: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tbtn-rec[aria-pressed="true"], .trk-live.pending, .lamp.pending { animation: none; }
@@ -677,6 +691,10 @@ body.ai-armed:not(.ai-on) .trk-ai .ai-mic, body.ai-armed:not(.ai-on) .lamp-ai .a
       <label class="tempo" title="Tempo. Editing it rewrites the tempo line in the code.">
         <input id="bpm" type="number" min="20" max="400" step="1" value="140" aria-label="Tempo in BPM">
         <span>BPM</span>
+      </label>
+      <label class="tempo beats" title="Beats in a bar. Editing it rewrites the tempo line in the code and keeps the BPM.">
+        <input id="bpc" type="number" min="1" max="16" step="1" value="4" aria-label="Beats in a bar">
+        <span>/BAR</span>
       </label>
     </div>
 
@@ -4382,7 +4400,6 @@ const TL = {
         });
         App.syncControls();
         Store.save();
-        toast(`Looping bars ${fmtNum(d.a + 1, 2)} to ${fmtNum(d.b, 2)}. Double-click the ruler to clear it.`);
       } else {
         const snap = project.view.snap;
         Engine.seek(gq(Math.round(d.c0 / snap) * snap));
@@ -4417,13 +4434,11 @@ const TL = {
     const p = this.pt(e);
     if (p.y < this.RULER) {
       // double-click the ruler: clear the loop region
-      const had = project.loop.on;
       Engine.retime(() => {
         project.loop.on = false;
       });
       App.syncControls();
       Store.save();
-      if (had) toast('Loop cleared.');
       this.dirty = true;
       return;
     }
@@ -6466,12 +6481,84 @@ const Hum = {
     const clear = frames.filter((f) => f.c >= 0.85 && !isNaN(f.midi)).map((f) => f.rms).sort((a, b) => a - b);
     const loud = clear.length ? clear[Math.floor(clear.length * 0.9)] : 0;
     const gate = Math.max(0.0012, Math.min(room * 2.2, loud * 0.3), loud * 0.12); // far quieter than the voice: the room, or the song from the speakers
+    // Where the singing is known to begin (the words announced it), it is judged by its own loudness. People speak
+    // up and then sing softly, the low notes softest of all: measured against the speaking voice, such notes fell
+    // under the gate and came out in pieces.
+    const known = opt.all || opt.cue != null; // it is known where the singing is
+    const edgeT = opt.all ? -Infinity : opt.cue != null ? opt.cue - 0.25 : Infinity;
+    let gateSung = gate;
+    if (known) {
+      const sung = frames.filter((f) => f.t > edgeT && f.c >= 0.85 && !isNaN(f.midi)).map((f) => f.rms).sort((a, b) => a - b);
+      const loudSung = sung.length ? sung[Math.floor(sung.length * 0.9)] : 0;
+      if (loudSung > 0) gateSung = Math.min(gate, Math.max(0.0012, Math.min(room * 2.2, loudSung * 0.3), loudSung * 0.04));
+    }
+    const gateAt = (i) => (frames[i].t > edgeT ? gateSung : gate);
     const v = out.voiced;
     const p = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const f = frames[i];
-      v[i] = f.c >= 0.78 && f.rms >= gate && !isNaN(f.midi) ? 1 : 0;
+      v[i] = f.c >= 0.78 && f.rms >= gateAt(i) && !isNaN(f.midi) ? 1 : 0;
       p[i] = v[i] ? f.midi : NaN;
+    }
+    if (known) {
+      // A sung note, once begun, carries on through measurements that are less sure of themselves: softer, breathier,
+      // or read an octave off. They belong to it as long as the voice stays up and the pitch stays put.
+      const fits = (i, ref) => {
+        const f = frames[i];
+        if (f.t <= edgeT || f.rms < gateAt(i) || f.c < 0.5 || isNaN(f.midi)) return NaN;
+        const d = f.midi - ref;
+        if (Math.abs(d) <= 1.2) return f.midi;
+        if (Math.abs(Math.abs(d) - 12) <= 1.2) return f.midi - Math.sign(d) * 12; // the same note, misread by an octave
+        return NaN;
+      };
+      for (let i = 1; i < n; i++) {
+        if (v[i] || !v[i - 1]) continue;
+        const x = fits(i, p[i - 1]);
+        if (!isNaN(x)) {
+          v[i] = 1;
+          p[i] = x;
+        }
+      }
+      for (let i = n - 2; i >= 0; i--) {
+        if (v[i] || !v[i + 1]) continue;
+        const x = fits(i, p[i + 1]);
+        if (!isNaN(x)) {
+          v[i] = 1;
+          p[i] = x;
+        }
+      }
+      // ... and through a short stretch with no pitch reading at all, when the voice did not let up and the note
+      // on the far side is the same one
+      const maxGap = Math.round(0.35 / dt);
+      const mid = (a, b) => {
+        const xs = [];
+        for (let k = a; k < b; k++) if (v[k]) xs.push(p[k]);
+        xs.sort((x, y) => x - y);
+        return xs.length ? xs[xs.length >> 1] : NaN;
+      };
+      for (let i = 1; i < n - 1; i++) {
+        if (v[i] || !v[i - 1]) continue;
+        let j = i;
+        while (j < n && !v[j]) j++;
+        if (j < n && j - i <= maxGap && frames[i].t > edgeT) {
+          const left = mid(Math.max(0, i - 8), i);
+          const right = mid(j, Math.min(n, j + 8));
+          let lv = 0;
+          let rv = 0;
+          for (let k = Math.max(0, i - 8); k < i; k++) lv = Math.max(lv, frames[k].rms);
+          for (let k = j; k < Math.min(n, j + 8); k++) rv = Math.max(rv, frames[k].rms);
+          const floor = Math.max(gateSung, 0.3 * Math.min(lv, rv));
+          let up = 0;
+          for (let k = i; k < j; k++) if (frames[k].rms >= floor) up++;
+          if (Math.abs(left - right) <= 1 && up >= (j - i) * 0.85) {
+            for (let k = i; k < j; k++) {
+              v[k] = 1;
+              p[k] = left;
+            }
+          }
+        }
+        i = j;
+      }
     }
     // a single stray measurement an octave off, or one dropped in the middle of a held note, is smoothed over
     const med = new Float32Array(n);
@@ -6676,7 +6763,7 @@ const Hum = {
       if (opt.debug) humLike.last = { mv, strongShare, noteShare, hum: yes };
       return yes;
     };
-    const known = opt.all || opt.cue != null; // it is known where the singing is: no need to judge phrase by phrase
+    // where the singing is known to be, there is no need to judge phrase by phrase
     if (opt.all) {
       // nobody is talking in this take (the request was typed): everything voiced is the tune
       for (const sg of kept) if (sg.strong || sg.weak || sg.lax) sg.steady = true;
@@ -6756,10 +6843,21 @@ const Hum = {
         n.strong = n.strong && s.strong;
         last.b = s.b;
         last.shortest = Math.min(last.shortest, s.dur);
+        last.whole = (s.b - last.a0) * dt;
+        continue;
+      }
+      if (known && joined && last.whole < 0.13 && s.dur >= 0.3 && last.fresh) {
+        // a voice often lands on a note from above or below, or through a consonant: that first flick, which reads as a
+        // short note of its own, is the start of the long note that follows it
+        const n = out.notes[out.notes.length - 1];
+        n.midi = s.midi;
+        n.d = (s.b - last.a0) * dt;
+        n.strong = s.strong;
+        last = { a0: last.a0, b: s.b, midi: s.midi, shortest: s.dur, whole: (s.b - last.a0) * dt, fresh: false };
         continue;
       }
       out.notes.push({ t: frames[a].t - dt / 2, d: (s.b - a) * dt, midi: s.midi, level: s.level, strong: s.strong, mad: s.mad, slope: s.slope, resid: s.resid, move: s.move });
-      last = { a0: a, b: s.b, midi: s.midi, shortest: s.dur };
+      last = { a0: a, b: s.b, midi: s.midi, shortest: s.dur, whole: s.dur, fresh: s.why !== 'pitch' };
     }
     out.unsteady = kept.filter((s) => !s.steady).length;
     return out;
@@ -6904,10 +7002,14 @@ const Hum = {
     if (raw.length >= 3) {
       let best = Infinity;
       const maxShift = pos ? 0.4 : 0; // of a step: about 50 ms at 120 bpm
-      const stretches = pos ? [1] : Array.from({ length: 41 }, (_, k) => 0.8 + k * 0.0125);
+      // A handful of notes can be made to fit the grid at almost any speed, so the fewer there are, the less the
+      // speed may be touched, and moving it at all has to pay for itself: the singer had the song's tempo in mind.
+      const reach = raw.length >= 8 ? 0.2 : raw.length >= 5 ? 0.12 : 0.06;
+      const stretches = pos ? [1] : Array.from({ length: 41 }, (_, k) => 0.8 + k * 0.0125).filter((st) => Math.abs(st - 1) <= reach + 1e-9);
+      const weight = raw.reduce((sum, r) => sum + Math.min(r.w, 0.4), 0);
       for (const st of stretches) {
         for (let sh = -maxShift; sh <= maxShift + 1e-9; sh += 0.05) {
-          const e = err(sh, st) * (1 + 0.6 * Math.abs(Math.log(st)) + 0.25 * Math.abs(sh));
+          const e = err(sh, st) * (1 + 0.6 * Math.abs(Math.log(st)) + 0.25 * Math.abs(sh)) + 2.5 * weight * Math.log(st) ** 2;
           if (e < best - 1e-12) {
             best = e;
             shift = sh;
@@ -6996,9 +7098,16 @@ const Hum = {
 // the tune. The words, the notes and the whole script then go to Claude, and its reply is typed into the script
 // as it arrives and run. A hum with no words needs no AI and no key: its notes become an element directly.
 //
+// Dictation, as good as it can be made: the browser's own recogniser shows the words while they are spoken (and
+// spots "that goes"), and afterwards the words are put right twice over. With a speech key (OpenAI), the recording
+// of the spoken part goes to a speech model that knows the song's vocabulary; and in every case Claude is told the
+// request was dictated, is given the recogniser's other guesses, and says back what it understood (@heard).
+// The Claude API itself takes no sound (text, images and documents only), which is why the speech model is another
+// company's.
+//
 // What leaves this device: speech goes to the browser's speech service (Google's in Chrome, Microsoft's in Edge,
-// Apple's in Safari); the words, the notes (as note names) and the script go to api.anthropic.com. The sound of
-// the microphone is never stored or sent by this page.
+// Apple's in Safari); the words, the notes (as note names) and the script go to api.anthropic.com. Only when a
+// speech key is set: the recording of the spoken part of a take goes to api.openai.com. This page stores no sound.
 //
 // The key: typed into one browser by its owner and kept there. It can travel along a personal link, sealed with
 // the link's code like the projects are, so that the other devices on that link can use AI. Those devices never
@@ -7012,12 +7121,14 @@ const AI = {
   STORE: 'strudel-arranger:ai:v1',
   TAKES: 'strudel-arranger:ai-takes:v1',
   API: 'https://api.anthropic.com/v1/messages',
+  STT: 'https://api.openai.com/v1/audio/transcriptions', // developers.openai.com/docs/guides/speech-to-text, read 22 Dec 2026
+  STT_MODELS: [{ id: 'gpt-transcribe', hints: true }, { id: 'gpt-4o-transcribe', hints: false }], // the second only until it is withdrawn (Feb 2027)
   // price in US dollars per million tokens (platform.claude.com/docs/en/about-claude/pricing, read 22 Dec 2026)
   MODELS: {
     'claude-sonnet-5-6': { name: 'Claude Sonnet 5.6', in: 2, out: 10 },
     'claude-haiku-5-5': { name: 'Claude Haiku 5.5', in: 0.1, out: 0.5, longPrompt: 100000, longTimes: 5 },
   },
-  DEFAULTS: { v: 2, key: '', model: 'claude-sonnet-5-6', budget: 100, day: 1, used: null, run: true, duck: true, snap: true, phones: false, wake: false, phrase: 'hey strudel', allow: null, share: true, shareTo: [], sent: {}, dev: '', trackFails: 0, trackFailAt: 0 },
+  DEFAULTS: { v: 2, key: '', speech: '', sttModel: '', model: 'claude-sonnet-5-6', budget: 100, day: 1, used: null, run: true, duck: true, snap: true, phones: false, wake: false, phrase: 'hey strudel', allow: null, share: true, shareTo: [], sent: {}, dev: '', trackFails: 0, trackFailAt: 0 },
   GUEST_BUDGET: 50, // dollars a month for all the devices that use a key shared along a link, together; not adjustable there
   cfg: null,
   state: 'idle', // idle | listening | working | done
@@ -7044,6 +7155,11 @@ const AI = {
   },
   keyNow() {
     return this.cfg.key || (this.linked && this.allowed() ? this.linked.key : '');
+  },
+  /** The key of the speech model that writes down the recording of a take. Optional. */
+  speechKeyNow() {
+    if (this.cfg.speech) return this.cfg.speech;
+    return !this.cfg.key && this.linked && this.allowed() ? this.linked.speech || '' : '';
   },
   modelNow() {
     if (this.cfg.key || !this.linked) return this.cfg.model;
@@ -7205,7 +7321,7 @@ const AI = {
       if (!this.allowed()) return; // not opened, not kept, until AI is allowed on this device
       const had = !!this.linked;
       const d = await open();
-      this.linked = d && typeof d.key === 'string' && d.key ? { key: d.key, model: d.model } : null;
+      this.linked = this.fromRecord(d);
       if (had !== !!this.linked) this.refresh();
     } else if (name.startsWith('use-')) {
       const dev = name.slice(4);
@@ -7214,12 +7330,14 @@ const AI = {
       if (d && typeof d === 'object') this.others.set(dev, d);
     }
   },
+  fromRecord(d) {
+    return d && typeof d.key === 'string' && d.key ? { key: d.key, model: d.model, speech: typeof d.speech === 'string' ? d.speech : '' } : null;
+  },
   /** AI has just been allowed on this device: fetch the key the link carries, if it carries one. */
   async pullLink() {
     if (this.cfg.key || !this.allowed() || !Relay.live) return;
     try {
-      const d = await Relay.extra('ai');
-      this.linked = d && typeof d.key === 'string' && d.key ? { key: d.key, model: d.model } : null;
+      this.linked = this.fromRecord(await Relay.extra('ai'));
     } catch {
       /* it arrives with the next sync */
     }
@@ -7245,14 +7363,14 @@ const AI = {
   async publishKey() {
     if (!this.available() || this.publishing) return;
     const c = this.cfg;
-    const sig = c.key ? Sync.hash(c.key + '|' + c.model) : '';
+    const sig = c.key ? Sync.hash(c.key + '|' + c.model + '|' + c.speech) : '';
     this.publishing = true;
     let failed = false;
     try {
       for (const t of this.shareTargets()) {
         const want = t.on && c.key ? sig : c.sent[t.id] && c.sent[t.id] !== 'none' ? 'none' : null; // 'none': take back what was shared
         if (want == null || c.sent[t.id] === want) continue;
-        const data = want === 'none' ? { key: '', by: c.dev, at: Date.now() } : { key: c.key, model: c.model, by: c.dev, at: Date.now() };
+        const data = want === 'none' ? { key: '', by: c.dev, at: Date.now() } : { key: c.key, model: c.model, speech: c.speech || '', by: c.dev, at: Date.now() };
         if (await this.sendKey(t.code, data)) {
           c.sent[t.id] = want;
           this.save();
@@ -7348,7 +7466,7 @@ const AI = {
       const d = Layer.dialog({
         title: 'Use AI on this device?',
         body: [
-          h('p', null, 'AI mode sends what you say, the notes you hum and your script over the internet to ', h('b', null, 'Claude, an AI service run by Anthropic'), '. Your speech is turned into words by the browser\'s own speech service (Google\'s in Chrome, Microsoft\'s in Edge, Apple\'s in Safari).'),
+          h('p', null, 'AI mode sends what you say, the notes you hum and your script over the internet to ', h('b', null, 'Claude, an AI service run by Anthropic'), '. Your speech is turned into words by the browser\'s own speech service (Google\'s in Chrome, Microsoft\'s in Edge, Apple\'s in Safari) and, where a speech key is set up, by OpenAI from a recording of your request.'),
           h('p', null, h('b', null, 'Do not switch it on where outside AI services are not allowed, for example on a work computer.')),
           h('p', { class: 'note' }, 'This is asked once on each device. It can be changed later under ··· then AI. Everything else in the app works without it.'),
         ],
@@ -7438,8 +7556,76 @@ registerProcessor('hum-tap', HumTap);`,
     }
     m.session = null;
   },
-  /** Measure a microphone stream: { tracker, stop() }. The microphone itself stays open (see micClose). */
-  async tapStart(stream) {
+  /**
+   * Keeps the microphone signal of one take at 16 kHz, in memory, for the speech model. Made only when a speech
+   * key is set, and gone with the take.
+   */
+  recorder(sampleRate) {
+    const RATE = 16000;
+    const step = sampleRate / RATE;
+    const chunks = [];
+    let n = 0;
+    let acc = 0;
+    let cnt = 0;
+    let pos = 0;
+    const rec = {
+      t0: null, // when its first sample was heard, on the audio clock
+      push(pcm, t) {
+        if (rec.t0 == null) rec.t0 = t;
+        if (n > RATE * 60) return; // a take never runs this long
+        const out = new Int16Array(Math.ceil(pcm.length / step) + 1);
+        let m = 0;
+        for (let i = 0; i < pcm.length; i++) {
+          acc += pcm[i];
+          cnt++;
+          if (++pos >= step) {
+            out[m++] = Math.max(-32768, Math.min(32767, Math.round((acc / cnt) * 32767)));
+            acc = 0;
+            cnt = 0;
+            pos -= step;
+          }
+        }
+        chunks.push(out.subarray(0, m));
+        n += m;
+      },
+      seconds: () => n / RATE,
+      /** The stretch from one moment to another (audio clock) as a WAV file, brought up to a good level. Null when there is next to nothing. */
+      wav(from = -Infinity, to = Infinity) {
+        const all = new Int16Array(n);
+        let o = 0;
+        for (const c of chunks) {
+          all.set(c, o);
+          o += c.length;
+        }
+        const a = clamp(Math.round((from - rec.t0) * RATE), 0, n);
+        const b = clamp(to === Infinity ? n : Math.round((to - rec.t0) * RATE), a, n);
+        if (b - a < RATE * 0.35) return null;
+        const part = all.subarray(a, b);
+        let peak = 1;
+        for (let i = 0; i < part.length; i++) peak = Math.max(peak, Math.abs(part[i]));
+        const gain = Math.min(24, 29000 / peak);
+        const bytes = new DataView(new ArrayBuffer(44 + part.length * 2));
+        const text = (at, str) => [...str].forEach((ch, i) => bytes.setUint8(at + i, ch.charCodeAt(0)));
+        text(0, 'RIFF');
+        bytes.setUint32(4, 36 + part.length * 2, true);
+        text(8, 'WAVEfmt ');
+        bytes.setUint32(16, 16, true);
+        bytes.setUint16(20, 1, true); // PCM
+        bytes.setUint16(22, 1, true); // one channel
+        bytes.setUint32(24, RATE, true);
+        bytes.setUint32(28, RATE * 2, true);
+        bytes.setUint16(32, 2, true);
+        bytes.setUint16(34, 16, true);
+        text(36, 'data');
+        bytes.setUint32(40, part.length * 2, true);
+        for (let i = 0; i < part.length; i++) bytes.setInt16(44 + i * 2, Math.round(part[i] * gain), true);
+        return new Blob([bytes], { type: 'audio/wav' });
+      },
+    };
+    return rec;
+  },
+  /** Measure a microphone stream: { tracker, rec, stop() }. `keep`: also keep the signal for the speech model. The microphone itself stays open (see micClose). */
+  async tapStart(stream, keep) {
     const ctx = Engine.ctx;
     try {
       if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
@@ -7448,6 +7634,13 @@ registerProcessor('hum-tap', HumTap);`,
     }
     const src = ctx.createMediaStreamSource(stream);
     const tracker = Hum.tracker(ctx.sampleRate);
+    const rec = keep ? this.recorder(ctx.sampleRate) : null;
+    const take = rec
+      ? (pcm, t) => {
+          tracker.push(pcm, t);
+          rec.push(pcm, t);
+        }
+      : (pcm, t) => tracker.push(pcm, t);
     const track = stream.getAudioTracks()[0];
     const settings = track && track.getSettings ? track.getSettings() : {};
     const lag = Math.min(0.08, settings.latency > 0 ? settings.latency : 0.02); // the sound reached the microphone this long before its samples arrive here
@@ -7457,11 +7650,11 @@ registerProcessor('hum-tap', HumTap);`,
       if (!this.tapReady) this.tapReady = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([this.TAP], { type: 'text/javascript' })));
       await this.tapReady;
       node = new AudioWorkletNode(ctx, 'hum-tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
-      node.port.onmessage = (e) => tracker.push(e.data.pcm, e.data.t - lag);
+      node.port.onmessage = (e) => take(e.data.pcm, e.data.t - lag);
     } catch (err) {
       this.tapReady = null;
       node = ctx.createScriptProcessor(1024, 1, 1);
-      node.onaudioprocess = (e) => tracker.push(e.inputBuffer.getChannelData(0).slice(), ctx.currentTime - 1024 / ctx.sampleRate - lag);
+      node.onaudioprocess = (e) => take(e.inputBuffer.getChannelData(0).slice(), ctx.currentTime - 1024 / ctx.sampleRate - lag);
     }
     const plain = Engine.master.origConnect || AudioNode.prototype.connect;
     plain.call(src, node);
@@ -7469,6 +7662,7 @@ registerProcessor('hum-tap', HumTap);`,
     plain.call(sink, ctx.destination);
     return {
       tracker,
+      rec,
       lag,
       stop() {
         try {
@@ -7491,6 +7685,7 @@ registerProcessor('hum-tap', HumTap);`,
     running: false,
     withTrack: false, // fed from this page's own microphone stream (the song taken out of it) rather than opening its own
     done: '', // words of this take from recognitions that have ended
+    kept: [], // ... and the other guesses for them
     ev: null, // the latest result event of the running recognition
     from: 0, // the take starts at this result of it
     cut: null, // and, in that result, after this phrase
@@ -7505,6 +7700,7 @@ registerProcessor('hum-tap', HumTap);`,
       this.want = want;
       if (want === 'take') {
         this.done = '';
+        this.kept = [];
         this.cut = null;
         this.skip = '';
         this.from = 0;
@@ -7522,7 +7718,7 @@ registerProcessor('hum-tap', HumTap);`,
       const r = new SR();
       r.continuous = true;
       r.interimResults = true;
-      r.maxAlternatives = 1;
+      r.maxAlternatives = 3; // its second and third guesses go to Claude along with the first
       r.lang = navigator.language || 'en-US';
       r.onresult = (e) => {
         if (this.rec !== r) return;
@@ -7567,6 +7763,7 @@ registerProcessor('hum-tap', HumTap);`,
       r.onend = () => {
         if (this.rec !== r) return;
         if (this.want === 'take' || this.halting) {
+          this.kept = this.alts();
           const w = this.words();
           this.done = (w.final + ' ' + w.interim).trim();
           if (this.done) this.done += ' ';
@@ -7624,8 +7821,35 @@ registerProcessor('hum-tap', HumTap);`,
           else inter += t;
         }
       }
-      const tidy = (x) => x.replace(/\s+/g, ' ').replace(/^[\s,.;:!?-]+/, '').trim();
-      return { final: tidy(this.done + fin), interim: tidy(inter) };
+      return { final: this.tidy(this.done + fin), interim: this.tidy(inter) };
+    },
+    tidy: (x) => x.replace(/\s+/g, ' ').replace(/^[\s,.;:!?-]+/, '').trim(),
+    /** The take as the recogniser's second and third guesses would have it: up to two other readings, where they differ. */
+    alts() {
+      const e = this.ev;
+      if (!e) return this.kept || [];
+      const out = [];
+      for (let k = 1; k <= 2; k++) {
+        let text = '';
+        let differs = false;
+        for (let i = this.from; i < e.results.length; i++) {
+          const res = e.results[i];
+          const first = i === this.from && (this.cut || this.skip); // where the take begins mid-result, only the first guess is cut to fit
+          const alt = res.isFinal && !first && res[k] ? res[k] : res[0];
+          let t = alt.transcript;
+          if (alt !== res[0] && t.trim().toLowerCase() !== res[0].transcript.trim().toLowerCase()) differs = true;
+          if (i === this.from) {
+            if (this.cut) {
+              const at = AI.phraseEnd(t, this.cut);
+              if (at >= 0) t = t.slice(at);
+            } else if (this.skip && t.startsWith(this.skip)) t = t.slice(this.skip.length);
+          }
+          text += t + ' ';
+        }
+        text = this.tidy(this.done + text);
+        if (differs && text && !out.includes(text)) out.push(text);
+      }
+      return out;
     },
     /** Stop at once and forget what was being said. A new recognition may begin straight after. */
     stop() {
@@ -7648,14 +7872,14 @@ registerProcessor('hum-tap', HumTap);`,
     finish() {
       if (!this.running) {
         this.want = null;
-        return Promise.resolve(this.words());
+        return Promise.resolve({ ...this.words(), alts: this.alts() });
       }
       return new Promise((resolve) => {
         let settled = false;
         const settle = () => {
           if (settled) return;
           settled = true;
-          const w = this.words();
+          const w = { ...this.words(), alts: this.alts() };
           if (this.running) this.stop();
           this.want = null;
           resolve(w);
@@ -7868,6 +8092,7 @@ registerProcessor('hum-tap', HumTap);`,
 
   SYSTEM: `You write Strudel live-coding patterns inside a music app. A musician speaks a request and may sing or hum a tune. Your reply is typed straight into their script and played, so it must be exactly in this format and nothing else:
 
+@heard <the request as you understood it>
 @add <name>
 <one Strudel pattern expression>
 @change <name>
@@ -7888,6 +8113,7 @@ Rules
 - A sung or hummed tune is given as MEL. When the request is about a tune, a line, a melody, a riff, or says "like this" or "goes", use the tune exactly by writing note(MEL); the app puts the notes in. Add a sound and effects after it: note(MEL).s("piano"). To move it an octave use note(MEL).add(note(12)) or .sub(note(12)). When the request has nothing to do with a tune (drums, tempo, switching things off), ignore MEL.
 - Bars: an element normally plays through the whole song. When they want it only in certain bars ("from bar 9", "for the last eight bars", "in the next four bars", "only in the second half"), write @bars <name> with bar ranges after it. Bars are numbered as on the timeline, the first bar is 1, both ends are included, several ranges may follow each other. It works for new and for existing elements. "@bars <name> all" makes it play throughout again.
 - Use only sounds from the list of sounds, and only functions from the cheat sheet.
+- Dictation: when the message has a Dictation line, the request was spoken and a speech recogniser wrote it down. Recognisers mishear, music words most of all (base for bass, high hat, symbol for cymbal, cord for chord, snail for snare, river for reverb, saw tooth, B flat as be flat), and they mangle the names of the song's elements and sounds. Read the request as a musician talking about this song would have meant it; where other guesses are given, the right words may be in any of them. Then begin your reply with one @heard line giving the request as you understood it: their words put right, nothing added. Without a Dictation line, write no @heard.
 - Use @say only when you could not do what was asked or something needs saying. Never ask questions.
 
 Cheat sheet
@@ -7907,6 +8133,12 @@ Request: add a piano element that goes   (MEL given)
 @add piano
 note(MEL).s("piano").release(.3).gain(.6)
 
+Dictation: spoken, written down by the browser's speech recogniser. Its other guesses: "at a high hat with river on the off beat"
+Request: add a high hat with re verb on the offbeat
+@heard add a hi-hat with reverb on the offbeat
+@add hats
+s("[~ hh]*4").room(.5).gain(.4)
+
 Request: make the bass darker and add offbeat hats
 @change bass
 note("<c2 c2 eb2 g1>*8")
@@ -7925,7 +8157,7 @@ Request: a bit faster, and lose the claps
 @off claps`,
 
   /** The message for one request: the song, the whole script, the sounds, the tune, the words. */
-  prompt(words, mel, list, key, must) {
+  prompt(words, mel, list, key, must, how) {
     const bpm = Math.round(Engine.cps() * 60 * project.beatsPerCycle * 100) / 100;
     const snd = this.sounds();
     const lines = [];
@@ -7944,7 +8176,14 @@ Request: a bit faster, and lose the claps
     lines.push('Sounds: ' + parts.join('; ') + '.');
     if (mel) lines.push(`MEL (sung, ${mel.bars} bar${mel.bars > 1 ? 's' : ''}, already on the beat${mel.key ? ' and in key' : ''}): "${mel.mini}"` + (must ? '\nThe musician said what the part should do and then sang it: the new part must play this tune. Write note(MEL).' : ''));
     else lines.push('MEL: nothing was sung. Do not use MEL.');
-    lines.push(words ? `Request: ${words}` : 'Request: (no words, only the sung tune)');
+    const said = [];
+    if (how && how.by) {
+      const q = (x) => JSON.stringify(String(x).slice(0, 300));
+      if (how.by === 'model') said.push("Dictation: spoken, written down from the recording by a speech model." + (how.local && how.local.toLowerCase() !== words.toLowerCase() ? ` The browser's own recogniser had heard: ${q(how.local)}` : ''));
+      else said.push("Dictation: spoken, written down by the browser's speech recogniser." + (how.alts && how.alts.length ? ` Its other guesses: ${how.alts.slice(0, 2).map(q).join(' | ')}` : ''));
+    }
+    said.push(words ? `Request: ${words}` : 'Request: (no words, only the sung tune)');
+    lines.push(said.join('\n'));
     return lines.join('\n\n');
   },
 
@@ -8142,7 +8381,8 @@ Request: a bit faster, and lose the claps
           }
           emit({ op: 'bars', name: mm[1].trim(), all: /^all/i.test(mm[2]), ranges });
         }
-      } else if (verb === 'say') emit({ op: 'say', text: m[2].trim() });
+      } else if (verb === 'heard') emit({ op: 'heard', text: m[2].trim().replace(/^["'`]+|["'`]+$/g, '') });
+      else if (verb === 'say') emit({ op: 'say', text: m[2].trim() });
     };
     const whole = (text) => {
       const t = text.trim();
@@ -8382,7 +8622,7 @@ Request: a bit faster, and lose the claps
   },
 
   /** Words and a sung tune in, patterns typed and running out. `must`: the words announced the tune, so it has to be used. */
-  async compose(words, mel, must) {
+  async compose(words, mel, must, how) {
     const text0 = CodeMode.text;
     let list;
     try {
@@ -8392,13 +8632,19 @@ Request: a bit faster, and lose the claps
     }
     if (project.view.code === false) App.setPanel('code', true); // the writing is the show
     const key = this.songKey();
-    const messages = [{ role: 'user', content: this.prompt(words, mel, list, key, must) }];
+    const messages = [{ role: 'user', content: this.prompt(words, mel, list, key, must, how) }];
+    let heard = '';
     this.abort = new AbortController();
     let did = null;
     let fault = '';
     for (let attempt = 0; attempt < 2; attempt++) {
       const w = this.writer(this.listing(CodeMode.text));
       const rd = this.reader(mel, (s) => {
+        if (s.op === 'heard') {
+          // what Claude made of the dictation replaces the recogniser's rough words in the bar
+          if (how && how.by && s.text && s.text.length < 400) this.barWords((heard = s.text), '');
+          return;
+        }
         if (s.op === 'add' || s.op === 'change') this.barState('working', s.op === 'add' ? `Writing ${s.name}` : `Rewriting ${s.name}`);
         w.push(s);
       });
@@ -8439,7 +8685,89 @@ Request: a bit faster, and lose the claps
     }
     this.abort = null;
     if (fault) throw new Error('It wrote something that does not run here (' + fault.slice(0, 140) + '). Nothing was changed.');
-    return { did, text0 };
+    return { did, text0, heard };
+  },
+
+  // ── the speech model (optional): the recording of the spoken part, written down properly ──
+  /** One request to the speech service. Resolves to the text; throws an Error that says plainly what went wrong. */
+  async speechCall(wav, names, signal) {
+    const key = this.speechKeyNow();
+    const vocab = ['Strudel', 'bass', 'hi-hat', 'kick', 'snare', 'clap', 'chord', 'arpeggio', 'melody', 'reverb', 'delay', 'low-pass filter', 'sawtooth', 'supersaw', 'piano', 'four on the floor', 'offbeat', 'bars', 'bpm'];
+    const lang = String(navigator.language || 'en').split('-')[0].toLowerCase();
+    const order = [...this.STT_MODELS].sort((x, y) => (y.id === this.cfg.sttModel) - (x.id === this.cfg.sttModel));
+    let last = '';
+    for (const m of order) {
+      const fd = new FormData();
+      fd.append('file', wav, 'request.wav');
+      fd.append('model', m.id);
+      fd.append('response_format', 'json');
+      fd.append('prompt', `A musician dictates one short request to a music live-coding app (Strudel): what to add to the song or change in it, sometimes with bar numbers. Parts of the song: ${names.join(', ') || 'none yet'}.`);
+      if (m.hints) {
+        // words it should expect: the names of the song's parts first, then the usual vocabulary
+        for (const k of [...new Set([...names, ...vocab])].slice(0, 40)) fd.append('keywords[]', k.replace(/[<>\r\n]/g, ' '));
+        fd.append('languages[]', lang);
+      } else fd.append('language', lang);
+      let res;
+      try {
+        res = await fetch(this.STT, { method: 'POST', signal, headers: { Authorization: 'Bearer ' + key }, body: fd });
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        throw new Error('Could not reach api.openai.com. This network may block it.');
+      }
+      const j = await res.json().catch(() => null);
+      if (res.ok) {
+        if (this.cfg.sttModel !== m.id) {
+          this.cfg.sttModel = m.id;
+          this.save();
+        }
+        return String((j && j.text) || '').replace(/\s+/g, ' ').trim();
+      }
+      last = String((j && j.error && j.error.message) || '');
+      if (res.status === 401) throw new Error('That speech key was not accepted.');
+      if (res.status === 429) throw new Error('The speech service says too many requests, or its credit has run out.');
+      if ((res.status === 400 || res.status === 404) && /model|keywords|languages|parameter/i.test(last)) continue; // not that model on this account: the next one
+      throw new Error('The speech service refused' + (last ? ': ' + last.slice(0, 140) : ` (${res.status}).`));
+    }
+    throw new Error('The speech service has no model this app knows' + (last ? ': ' + last.slice(0, 120) : '.'));
+  },
+  /**
+   * The spoken part of a take, written down by the speech model from its recording. Resolves to the text, or to
+   * null when there is no speech key, nothing was said, or the service did not help (then the browser's words stand).
+   */
+  async transcribe(tk, local, mel) {
+    const rec = tk.tap && tk.tap.rec;
+    if (!this.speechKeyNow() || !rec || rec.t0 == null) return null;
+    const hop = tk.tracker ? tk.tracker.hop : 0.011;
+    const spoke = !!local || !this.ear.supported() || !!this.ear.blocked || (!mel && tk.voiced * hop > 0.6);
+    if (!spoke) return null; // a tune and not a word: there is nothing to write down
+    // up to where the words handed over to the tune: the singing itself is not sent
+    const wav = rec.wav(-Infinity, tk.cue && mel ? tk.cue.t + 0.15 : Infinity);
+    if (!wav) return null;
+    let names = [];
+    try {
+      names = this.listing(CodeMode.text).blocks.map((b) => b.handle.replace(/_/g, ' '));
+    } catch {
+      /* no names to offer */
+    }
+    this.barState('working', 'Writing it down');
+    const ctl = (this.abort = new AbortController());
+    const timer = setTimeout(() => ctl.abort(), 9000);
+    try {
+      const text = await this.speechCall(wav, names, ctl.signal);
+      const said = text.split(/\s+/).filter(Boolean);
+      const count = (x) => x.split(/\s+/).filter(Boolean).length;
+      // A speech model left with silence, humming or music can make sentences up. Far more words than the browser
+      // heard (or, where the browser hears nothing, than fit into the time) are not trusted; nor is a line of "mm".
+      const most = local ? count(local) * 2.5 + 6 : rec.seconds() * 4.5 + 4;
+      if (!said.length || said.length > most || said.every((w) => this.SUNG.test(w.replace(/[^\w']/g, '')))) return null;
+      return text;
+    } catch (err) {
+      if (!(err && err.name === 'AbortError')) this.sttNote = String(err.message || err) + ' The browser\'s words were used.';
+      return null;
+    } finally {
+      clearTimeout(timer);
+      if (this.abort === ctl) this.abort = null;
+    }
   },
 
   /** A tune and no words: its notes become an element as they are. No AI involved. */
@@ -8506,6 +8834,8 @@ Request: a bit faster, and lose the claps
   melody(tk) {
     const res = Hum.notes(tk.tracker.frames, this.humOpt(tk));
     if (!res.notes.length) return null;
+    // Talking, with nothing to say a tune follows: one held vowel can pass for a note. A tune has more to it.
+    if (tk.heardSpeech && !tk.cue && !tk.typed && (res.notes.length < 2 || res.notes.reduce((sum, x) => sum + x.d, 0) < 0.5)) return null;
     const log = tk.posLog;
     const playing = log.length >= 3 && res.notes.filter((n) => log.some((l) => Math.abs(l.t - n.t) < 0.6)).length >= res.notes.length * 0.6;
     const pos = playing
@@ -8579,7 +8909,7 @@ Request: a bit faster, and lose the claps
     try {
       tk.stream = await this.micOpen();
       track = tk.stream.getAudioTracks()[0];
-      tk.tap = await this.tapStart(tk.stream);
+      tk.tap = await this.tapStart(tk.stream, !!this.speechKeyNow());
       tk.tracker = tk.tap.tracker;
       // Safari can hand the microphone to its recogniser and mute it for the page: then the two take turns (see tick)
       if (track) {
@@ -8706,15 +9036,46 @@ Request: a bit faster, and lose the claps
     const mel = tk.tracker ? this.melody(tk) : null;
     // the request is the words up to where the tune was announced; what a recogniser made of the singing is left out
     let must = false;
-    if (!tk.typed && tk.cue && mel) {
-      words = words.split(/\s+/).slice(0, tk.cue.n).join(' ').replace(/[\s,.;:!?…-]+$/, '');
+    const sung = !tk.typed && !!tk.cue && !!mel;
+    const head = (text) => text.split(/\s+/).slice(0, tk.cue.n).join(' ').replace(/[\s,.;:!?…-]+$/, '');
+    if (sung) {
+      words = head(words);
       must = true;
     } else if (tk.typed && mel && this.cueOf(words)) must = true;
+    // how the request reached us: typed, or dictated (and then by whom it was written down, with the other guesses)
+    const how = tk.typed ? null : { by: 'browser', local: '', alts: [] };
+    if (how && heard && heard.alts) {
+      const same = (x) => x.toLowerCase() === words.toLowerCase();
+      // the other guesses end where the request ends: at the words that announced the tune
+      const cutToo = (x) => {
+        if (!sung) return x;
+        const c = this.cueOf(x);
+        return c ? c.head : head(x);
+      };
+      how.alts = heard.alts.map(cutToo).filter((x, i, all) => x && !same(x) && all.indexOf(x) === i);
+    }
     this.barWords(words, '');
-    this.keepTake(tk, words, mel);
     this.take = null;
+    this.sttNote = '';
     try {
       let out;
+      if (words && !this.keyNow() && !this.cfg.key && Relay.live) await this.pullLink();
+      // best possible words: with a speech key, a speech model writes down the recording of the spoken part
+      if (how && this.keyNow() && !this.overBudget()) {
+        const better = await this.transcribe(tk, words, mel);
+        if (this.state !== 'working') return; // cancelled meanwhile
+        if (better) {
+          const c = mel ? this.cueOf(better) : null;
+          how.by = 'model';
+          how.local = words;
+          how.alts = [];
+          if (c) must = true; // the model heard "...that goes" even where the browser had not
+          words = c ? c.head : better;
+          this.barWords(words, '');
+        }
+        this.barState('working', 'Thinking');
+      }
+      this.keepTake(tk, words, mel, how);
       if (!words && !mel) {
         this.state = 'idle';
         this.closeBar();
@@ -8723,10 +9084,9 @@ Request: a bit faster, and lose the claps
       }
       if (!words) out = await this.addHum(mel);
       else {
-        if (!this.keyNow() && !this.cfg.key && Relay.live) await this.pullLink();
         if (!this.keyNow()) return this.barNeedsKey(words, mel);
         if (this.overBudget()) throw new Error(this.guest() ? `This month's AI allowance (${this.counter()}) is used up.` : `This month's AI budget (${this.counter()}) is used up. It can be raised under ··· then AI.`);
-        out = await this.compose(words, mel, must);
+        out = await this.compose(words, mel, must, how);
       }
       this.last = out;
       this.state = 'done';
@@ -8744,16 +9104,18 @@ Request: a bit faster, and lose the claps
   },
 
   /**
-   * The last three takes are kept in this browser as measurements (pitch, loudness, when which words arrived),
+   * The last six takes are kept in this browser as measurements (pitch, loudness, when which words arrived),
    * never as sound. They are what the tune catcher is tuned against when it gets a voice wrong.
    */
-  keepTake(tk, words, mel) {
+  keepTake(tk, words, mel, how) {
     try {
       const fr = tk.tracker ? tk.tracker.frames : [];
       const take = {
         at: new Date().toISOString(),
         ua: navigator.userAgent.replace(/^.*?\) /, '').slice(0, 80),
         words,
+        by: how ? how.by : 'typed',
+        browser: how && how.by === 'model' ? how.local : undefined,
         mini: mel ? mel.mini : null,
         cue: tk.cue ? { t: Math.round(tk.cue.t * 100) / 100, n: tk.cue.n, held: !!tk.cue.held } : null,
         typed: tk.typed,
@@ -8774,7 +9136,7 @@ Request: a bit faster, and lose the claps
       } catch {
         all = [];
       }
-      all = [take, ...(Array.isArray(all) ? all : [])].slice(0, 3);
+      all = [take, ...(Array.isArray(all) ? all : [])].slice(0, 6);
       localStorage.setItem(this.TAKES, JSON.stringify(all));
     } catch {
       /* no room: nothing is kept */
@@ -8965,6 +9327,7 @@ Request: a bit faster, and lose the claps
     if (said) hint = said;
     else if (sum && !this.cfg.run) hint = `Typed, not run yet. ${RUN_KEYS} runs it.`;
     else if (sum && out.local) hint = 'Made from the tune alone: no AI used.';
+    else if (this.sttNote) hint = this.sttNote;
     this.barHint(hint);
     el.acts.textContent = '';
     if (sum) el.acts.append(h('button', { class: 'btn btn-small', onclick: () => this.undo() }, 'Undo'));
@@ -9056,6 +9419,9 @@ Request: a bit faster, and lose the claps
       const key = h('input', { type: 'password', class: 'ai-key', autocomplete: 'off', spellcheck: false, placeholder: 'sk-ant-…', 'aria-label': 'Claude API key', value: c.key });
       const test = h('button', { class: 'btn btn-small' }, 'Test');
       const verdict = h('span', { class: 'ai-verdict' });
+      const speech = h('input', { type: 'password', class: 'ai-key', autocomplete: 'off', spellcheck: false, placeholder: 'optional: an OpenAI key, sk-…', 'aria-label': 'Speech key (OpenAI), optional', value: c.speech });
+      const testSpeech = h('button', { class: 'btn btn-small' }, 'Test');
+      const heardBy = h('span', { class: 'ai-verdict' });
       const model = h('select', { 'aria-label': 'Model' }, Object.entries(this.MODELS).map(([id, m]) => h('option', { value: id }, m.name)));
       model.value = c.model;
       const budget = h('input', { type: 'number', min: 0, step: 1, value: c.budget, 'aria-label': 'Monthly budget in dollars' });
@@ -9064,6 +9430,7 @@ Request: a bit faster, and lose the claps
       commit = () => {
         const had = this.cfg.key;
         this.cfg.key = key.value.trim();
+        this.cfg.speech = speech.value.trim();
         this.cfg.model = model.value;
         this.cfg.budget = Math.max(0, parseFloat(budget.value) || 0);
         this.cfg.day = clamp(Math.round(parseFloat(day.value)) || 1, 1, 28);
@@ -9074,7 +9441,25 @@ Request: a bit faster, and lose the claps
         this.pubTries = 0;
         this.publishKey();
       };
-      for (const inp of [key, model, budget, day]) inp.addEventListener('change', commit);
+      for (const inp of [key, speech, model, budget, day]) inp.addEventListener('change', commit);
+      testSpeech.addEventListener('click', async () => {
+        commit();
+        if (!this.cfg.speech) return (heardBy.textContent = 'Paste a key first.');
+        heardBy.textContent = 'Asking…';
+        heardBy.className = 'ai-verdict';
+        try {
+          // half a second of quiet: enough to learn whether the key and the service answer from this browser
+          const rec = this.recorder(16000);
+          rec.push(new Float32Array(8000).map((_, i) => Math.sin(i / 9) * 0.0005), 0);
+          const t0 = performance.now();
+          await this.speechCall(rec.wav(), [], AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined);
+          heardBy.textContent = `Works. Answered in ${((performance.now() - t0) / 1000).toFixed(1)} s.`;
+          heardBy.className = 'ai-verdict ok';
+        } catch (err) {
+          heardBy.textContent = String((err && err.message) || err);
+          heardBy.className = 'ai-verdict bad';
+        }
+      });
       test.addEventListener('click', async () => {
         commit();
         if (!this.cfg.key) return (verdict.textContent = 'Paste a key first.');
@@ -9092,6 +9477,8 @@ Request: a bit faster, and lose the claps
         showUsed();
       });
       rows.push(h('div', { class: 'field' }, h('label', null, 'Claude API key'), key, test, verdict));
+      rows.push(h('div', { class: 'field' }, h('label', null, 'Speech key'), speech, testSpeech, heardBy));
+      rows.push(h('p', { class: 'note' }, 'What you say is shown as the browser hears it, then put right by Claude, which knows the song. With an OpenAI key as speech key, a speech model also writes down the recording of the spoken part first: the surest way to be heard right.'));
       const own = Relay.works() ? Relay.stored() : null;
       const others = this.cfg.shareTo.filter((x) => x !== own);
       if (Relay.works()) {
@@ -9113,7 +9500,7 @@ Request: a bit faster, and lose the claps
         });
         list.append(h('span', { class: 'ai-shared ai-give' }, h('span', null, 'Share with someone else\'s devices:'), to, give));
         rows.push(list);
-        rows.push(h('p', { class: 'note' }, 'Devices that receive the key never show it, ask once before using AI, and together may use up to $', String(this.GUEST_BUDGET), ' a month.'));
+        rows.push(h('p', { class: 'note' }, 'Devices that receive the key (and the speech key with it) never show it, ask once before using AI, and together may use up to $', String(this.GUEST_BUDGET), ' a month.'));
       }
       rows.push(h('div', { class: 'field' }, h('label', null, 'Model'), model));
       rows.push(h('div', { class: 'field ai-credit' }, h('label', null, 'Credit'), h('span', null, used, ' this month'), reset));
@@ -9131,7 +9518,7 @@ Request: a bit faster, and lose the claps
     rows.push(h('div', { class: 'field ai-boxes' }, box('run', 'Run what it writes straight away'), box('duck', 'Turn the song down while listening'), box('snap', 'Nudge sung notes into the song\'s key'), box('phones', 'I am on headphones (take the microphone as it is)')));
     rows.push(h('div', { class: 'field ai-boxes' }, speech ? box('wake', 'Start listening when I say') : h('span', { class: 'ai-verdict' }, 'This browser does not turn speech into words, so requests are typed. Singing works.'), speech ? phrase : null, speech ? heard : null));
     const off = h('button', { class: 'linkish', onclick: () => ((this.cfg.allow = 'no'), (this.cfg.wake = false), this.save(), (this.linked = null), this.wakeSync(), this.refresh(), d.close(), toast('AI is off on this device.')) }, 'Switch AI off on this device');
-    rows.push(h('p', { class: 'note' }, speech ? 'Speech is turned into words by the browser\'s speech service; the tune is measured here and its sound goes nowhere. While the wake phrase is on, this tab keeps the microphone open. ' : '', 'The last three takes are kept in this browser as pitch measurements and words, never as sound. ', off));
+    rows.push(h('p', { class: 'note' }, speech ? 'Speech is turned into words by the browser\'s speech service and, with a speech key, by OpenAI from a recording of the spoken part. The tune is measured on this device. While the wake phrase is on, this tab keeps the microphone open. ' : 'With a speech key, OpenAI turns a recording of the spoken part into words. ', 'The last few takes are kept in this browser as pitch measurements and words, never as sound. ', off));
     showUsed();
     const tick = setInterval(() => {
       const e = this.ear;
@@ -9205,7 +9592,7 @@ const Layer = {
     return close;
   },
 
-  dialog({ title, wide, tabs, body, foot, onClose }) {
+  dialog({ title, wide, fixed, tabs, body, foot, onClose }) {
     const bodyEl = h('div', { class: 'dlg-body' }, body);
     const footEl = h('div', { class: 'dlg-foot' }, foot);
     const close = () => {
@@ -9215,7 +9602,7 @@ const Layer = {
     };
     const dlg = h(
       'div',
-      { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      { class: 'dlg' + (wide ? ' wide' : '') + (fixed ? ' fixed' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('div', { class: 'dlg-head' }, h('h2', null, title), h('button', { class: 'dlg-x', 'aria-label': 'Close', onclick: () => close() }, '×')),
       tabs || null,
       bodyEl,
@@ -9506,6 +9893,10 @@ const App = {
     on('#bpm', 'keydown', (e) => {
       if (e.key === 'Enter') e.target.blur();
     });
+    on('#bpc', 'change', (e) => this.setBeats(e.target.value));
+    on('#bpc', 'keydown', (e) => {
+      if (e.key === 'Enter') e.target.blur();
+    });
     on('#btn-export', 'click', () => this.exportDialog());
     on('#btn-project', 'click', (e) => this.projectMenu(e.currentTarget));
     on('#btn-more', 'click', (e) => this.moreMenu(e.currentTarget));
@@ -9548,6 +9939,10 @@ const App = {
     // splitter between the timeline and the code
     const split = $('#split');
     split.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); // a drag from here must not start selecting the page (it painted the timeline blue)
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.rangeCount) sel.removeAllRanges();
+      document.body.classList.add('dragging');
       split.setPointerCapture(e.pointerId);
       const app = $('#app');
       const move = (ev) => {
@@ -9558,6 +9953,8 @@ const App = {
       const up = () => {
         split.removeEventListener('pointermove', move);
         split.removeEventListener('pointerup', up);
+        split.removeEventListener('pointercancel', up);
+        document.body.classList.remove('dragging');
         try {
           localStorage.setItem('strudel-arranger:arr-h', app.style.getPropertyValue('--arr-h'));
         } catch {
@@ -9566,6 +9963,7 @@ const App = {
       };
       split.addEventListener('pointermove', move);
       split.addEventListener('pointerup', up);
+      split.addEventListener('pointercancel', up);
     });
 
     document.addEventListener('keydown', (e) => this.onKey(e));
@@ -9613,7 +10011,10 @@ const App = {
     }
     if (typingTarget(e) || $('.scrim')) return;
     const k = e.key;
-    if (k === ' ') {
+    if (k === '?') {
+      e.preventDefault();
+      this.helpDialog();
+    } else if (k === ' ') {
       e.preventDefault();
       this.togglePlay();
     } else if (mod && k === '.') {
@@ -9790,8 +10191,19 @@ const App = {
     Engine.evalSetup();
   },
 
+  /** Beats in a bar: the BPM figure stays, the length of the cycle in the tempo line is rewritten. */
+  setBeats(n) {
+    const bpm = Engine.cps() * 60 * project.beatsPerCycle;
+    project.beatsPerCycle = clamp(Math.round(parseFloat(n)) || 4, 1, 16);
+    $('#bpc').value = project.beatsPerCycle;
+    this.setTempo(bpm);
+    TL.dirty = true;
+  },
+
   syncTempo(force) {
     const bpm = Math.round(Engine.cps() * 60 * project.beatsPerCycle * 100) / 100;
+    const beats = $('#bpc');
+    if (document.activeElement !== beats && Number(beats.value) !== project.beatsPerCycle) beats.value = project.beatsPerCycle;
     const inp = $('#bpm');
     if ((force || bpm !== this.lastBpm) && document.activeElement !== inp) {
       inp.value = bpm;
@@ -10532,8 +10944,7 @@ const App = {
       ...(Sync.personal ? [{ label: 'Your other devices…', hint: Sync.state === 'on' ? 'on' : '', run: () => this.devicesDialog() }] : []),
       ...(Link.works ? [{ label: 'Copy link to this project', run: () => this.copyLink() }] : []),
       ...(Env.hosted && SITE ? [{ label: 'Open this project on the website…', run: () => this.toWebsite() }] : []),
-      { label: 'Save as a file', run: () => this.saveProjectFile() },
-      { label: 'Open a file…', run: () => this.openProject() },
+      { label: 'Open a file…', run: () => this.openProject() }, // saving one is under Export, Project file
     ]);
   },
 
@@ -10643,13 +11054,10 @@ const App = {
       this.syncControls();
       Store.save();
     });
+    // beats in a bar is a setting of the song and sits beside the tempo; only on a screen too narrow for it there is it found here
+    const narrow = getComputedStyle($('.tempo.beats')).display === 'none';
     const bpc = h('input', { type: 'number', min: 1, max: 16, step: 1, value: project.beatsPerCycle, style: { width: '54px' }, 'aria-label': 'Beats in a bar' });
-    bpc.addEventListener('change', () => {
-      const bpm = Engine.cps() * 60 * project.beatsPerCycle;
-      project.beatsPerCycle = clamp(Math.round(parseFloat(bpc.value)) || 4, 1, 16);
-      this.setTempo(bpm); // keep the BPM figure, rewrite the cycle length
-      TL.dirty = true;
-    });
+    bpc.addEventListener('change', () => this.setBeats(bpc.value));
     const auto = h('input', { type: 'checkbox', checked: Editor.completionOn });
     auto.addEventListener('change', () => Editor.setCompletion(auto.checked));
     const row = (...kids) => ({ node: h('label', { class: 'menu-row' }, ...kids) });
@@ -10662,11 +11070,8 @@ const App = {
       'hr',
       row(h('span', null, 'Volume'), vol),
       row(h('span', null, 'On and off land on'), quant),
-      row(h('span', null, 'Beats in a bar'), bpc),
+      narrow ? row(h('span', null, 'Beats in a bar'), bpc) : null,
       row(auto, h('span', null, 'Suggest functions while typing')),
-      'hr',
-      { label: 'How it works', run: () => this.helpDialog() },
-      { label: 'Messages from Strudel', run: () => this.logDialog() },
     ]);
   },
 
@@ -10797,7 +11202,7 @@ const App = {
   /** Ctrl+S: everything is saved as you go; this does it now and says so. */
   saveNow() {
     Store.save.flush();
-    toast(Library.works ? `Saved "${project.name}" in this browser.` : 'This browser is not keeping projects. Use Save project file.', Library.works ? '' : 'err');
+    toast(Library.works ? `Saved "${project.name}" in this browser.` : 'This browser is not keeping projects. Use Export, then Project file.', Library.works ? '' : 'err');
   },
 
   saveProjectFile() {
@@ -11009,9 +11414,10 @@ const App = {
   // ── export ──
   exportDialog() {
     const tabs = h('div', { class: 'tabs', role: 'tablist' });
-    const body = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } });
+    const body = h('div', { class: 'tab-page' });
     let abort = null;
-    const d = Layer.dialog({ title: 'Export', wide: true, tabs, body, foot: [], onClose: () => abort && abort.abort() });
+    // one size for all three tabs, so the tabs and the buttons stay where they are when you switch
+    const d = Layer.dialog({ title: 'Export', wide: true, fixed: true, tabs, body, foot: [], onClose: () => abort && abort.abort() });
     const pages = {
       code: () => {
         const asTyped = CodeMode.on() && !CodeMode.error;
@@ -11156,7 +11562,7 @@ const App = {
       },
       project: () => {
         body.replaceChildren(
-          h('p', null, 'A project file keeps everything: every element with its code, colour and volume, the clips on the timeline, the loop and the setup code. Open it again from Project, or import it into another song to reuse its elements.'),
+          h('p', null, 'A project file keeps everything: every element with its code, colour and volume, the clips on the timeline, the loop and the setup code. Open it again with Open a file… in the project menu, or import it into another song to reuse its elements.'),
           h('p', { class: 'note' }, 'Your projects are also kept in this browser (the button with the project name, top right), but a saved file is the copy you can back up and share.'),
         );
         d.foot.replaceChildren(h('button', { class: 'btn btn-accent', onclick: () => this.saveProjectFile() }, 'Save project file'));
@@ -11251,6 +11657,7 @@ const App = {
       [`${C}S`, 'Save now. Projects are also saved as you go'],
       [`${C}wheel`, 'Zoom the timeline'],
       [`${C}hover`, 'In the code: show the Strudel documentation for a function'],
+      ['?', 'This page'],
     ];
     const d = Layer.dialog({
       title: 'How it works',
@@ -11262,7 +11669,7 @@ const App = {
         h('p', null, h('b', null, 'Timeline'), ' opens that block as rows of clips above the code: drag along a row to draw, drag a clip to move it, drag its edges to resize, double-click or Alt-drag to erase. Drawing and typing change the same thing. Drag along the bar numbers to loop a stretch of the song, and double-click them to clear it. Past its last bar the song comes round again, and the playhead with it. Add element, under the last row, makes a new pattern: blank, from a starting point, or from Strudel code you paste in.'),
         h('p', null, h('b', null, 'Beat grid'), ' opens pads below the code: tap them on and off to program a looping beat, one row per sound. Each row is a line such as s("bd").struct("x ~ ~ ~ x ~ ~ ~"); tapping a pad rewrites that step and you hear it at once, and typing an x lights the pad. Slide across pads to fill a run. Every pattern with such rows shows at once, and the names at the top hide or show each one. The row name changes the sound, + Row adds one, and Steps sets how finely a bar is divided.'),
         AI.shown()
-          ? h('p', null, h('b', null, 'AI'), ', beside Add element, adds by voice. Say what you want, and to give it a tune end with "that goes" or "like this" and sing it: "add a piano element that goes", then the tune. Your words appear as you speak, the bar says Sing it, the sung notes are caught and put on the beat, and what Claude writes is typed into the script and played. It reads the whole script first, so what it adds fits the song, and it can place a part on certain bars ("only from bar 9"). Undo in the bar takes it out again. A tune on its own needs no AI: its notes go in directly. Settings and the credit counter are under ··· then AI.')
+          ? h('p', null, h('b', null, 'AI'), ', beside Add element, adds by voice. Say what you want, and to give it a tune end with "that goes" or "like this" and sing it: "add a piano element that goes", then the tune. Your words appear as you speak, the bar says Sing it, the sung notes are caught and put on the beat, and what Claude writes is typed into the script and played. It reads the whole script first, so what it adds fits the song, and it can place a part on certain bars ("only from bar 9"). Undo in the bar takes it out again. A tune on its own needs no AI: its notes go in directly. What you say is shown as the browser hears it and then put right by Claude, which knows the song (and by a speech model as well, if you add a speech key). Settings and the credit counter are under ··· then AI.')
           : null,
         h('p', null, Sync.helpText()),
         h('p', null, 'New to Strudel? ', h('a', { href: 'https://strudel.cc/learn/', target: '_blank', rel: 'noopener' }, 'The Strudel documentation'), ' explains the language, with examples you can paste straight in.'),
