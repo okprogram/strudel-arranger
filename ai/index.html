@@ -634,6 +634,8 @@ body.ai-on .trk-ai, body.ai-on .lamp-ai { color: var(--gold); border-color: var(
 @media (max-width: 520px) {
   #ai-bar { top: 52px; }
   .ai-state { max-width: 40%; }
+  .trk-add-row .trk-add { padding-left: 10px; gap: 6px; white-space: nowrap; }
+  .trk-ai { margin-right: 6px; padding: 0 8px 0 6px; }
 }
 </style>
 </head>
@@ -6853,7 +6855,7 @@ const AI = {
     'claude-haiku-5-5': { name: 'Claude Haiku 5.5', note: 'fastest and cheapest', in: 0.1, out: 0.5, longPrompt: 100000, longTimes: 5 },
     'claude-sonnet-5-6': { name: 'Claude Sonnet 5.6', note: 'slower, about twenty times the price', in: 2, out: 10 },
   },
-  DEFAULTS: { key: '', model: 'claude-haiku-5-5', budget: 100, day: 1, used: null, run: true, duck: true, snap: true, wake: false, phrase: 'hey strudel' },
+  DEFAULTS: { key: '', model: 'claude-haiku-5-5', budget: 100, day: 1, used: null, run: true, duck: true, snap: true, phones: false, wake: false, phrase: 'hey strudel' },
   cfg: null,
   state: 'idle', // idle | listening | working | done
   bar: null,
@@ -6972,8 +6974,31 @@ registerProcessor('hum-tap', HumTap);`,
   tapReady: null,
   async micStart() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('This browser gives pages no microphone.');
-    // Echo cancelling takes the song out of what the microphone hears; noise suppression is off because it treats a held hum as noise.
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 } });
+    // Echo cancelling takes the song out of what the microphone hears, which matters when it plays from speakers.
+    // On headphones there is nothing to take out, and the untouched microphone follows a hum best.
+    // Noise suppression is off either way: it treats a held hum as noise.
+    const filtered = !this.cfg.phones;
+    let session = null;
+    try {
+      // iPhone and iPad: a page set up for playing only is not given the microphone
+      if (navigator.audioSession && navigator.audioSession.type === 'playback') {
+        session = navigator.audioSession;
+        session.type = 'play-and-record';
+      }
+    } catch {
+      session = null;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: filtered, noiseSuppression: false, autoGainControl: filtered, channelCount: 1 } });
+    } catch (err) {
+      try {
+        if (session) session.type = 'playback';
+      } catch {
+        /* as it was */
+      }
+      throw err;
+    }
     const ctx = Engine.ctx;
     try {
       if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
@@ -7014,6 +7039,11 @@ registerProcessor('hum-tap', HumTap);`,
           /* already gone */
         }
         for (const t of stream.getTracks()) t.stop();
+        try {
+          if (session) session.type = 'playback';
+        } catch {
+          /* as it was */
+        }
       },
     };
   },
@@ -7354,12 +7384,14 @@ Request: a bit faster, and lose the claps
   },
 
   // ── talking to Claude ──
-  plainBody: false, // true once the API has refused the options that switch thinking off
+  dropped: null, // options a model has refused, so they are not sent to it again
   async ask(messages, onText, signal) {
     const model = this.cfg.model;
     const body = { model, max_tokens: 900, stream: true, system: this.SYSTEM, messages };
     // The smallest model with its thinking switched off answers soonest; this is short, routine writing.
-    if (!this.plainBody) Object.assign(body, { thinking: { type: 'disabled' }, output_config: { effort: 'low' } });
+    const dropped = this.dropped || {};
+    if (!dropped[model + ':thinking']) body.thinking = { type: 'disabled' };
+    if (!dropped[model + ':output_config']) body.output_config = { effort: 'low' };
     const post = () =>
       fetch(this.API, {
         method: 'POST',
@@ -7375,14 +7407,15 @@ Request: a bit faster, and lose the claps
     let res;
     try {
       res = await post();
-      if (res.status === 400 && !this.plainBody) {
+      for (let k = 0; k < 2 && res.status === 400 && (body.thinking || body.output_config); k++) {
+        // a model that will not take one of those two options says which: leave that one out and ask again
         const j = await res.clone().json().catch(() => null);
-        if (j && j.error && /thinking|effort|output_config/i.test(j.error.message || '')) {
-          this.plainBody = true;
-          delete body.thinking;
-          delete body.output_config;
-          res = await post();
-        }
+        const msg = (j && j.error && j.error.message) || '';
+        const drop = /thinking/i.test(msg) && body.thinking ? 'thinking' : /effort|output_config/i.test(msg) && body.output_config ? 'output_config' : null;
+        if (!drop) break;
+        delete body[drop];
+        (this.dropped = this.dropped || {})[model + ':' + drop] = true;
+        res = await post();
       }
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
@@ -7838,6 +7871,11 @@ Request: a bit faster, and lose the claps
 
   async listen(opt = {}) {
     if (!this.available() || this.state === 'listening' || this.state === 'working') return;
+    try {
+      CodeMode.parse(CodeMode.text);
+    } catch (err) {
+      return toast('The code has an error (' + App.syntaxText(err).replace(/\. Nothing was changed.*$/, '') + '). Fix or undo that first, then AI can add to it.', 'err');
+    }
     Engine.unlock(); // this tap may be the one that has to wake the sound (iPhone)
     this.closeBar();
     this.state = 'listening';
@@ -8047,6 +8085,7 @@ Request: a bit faster, and lose the claps
     el.state.textContent = label;
     el.text.readOnly = kind !== 'listening';
     el.go.hidden = kind !== 'listening';
+    if (kind !== 'listening' && document.activeElement === el.text) el.text.blur(); // Space is play and stop again
   },
   barWords(fin, interim) {
     const el = this.bar;
@@ -8271,7 +8310,7 @@ Request: a bit faster, and lose the claps
         h('div', { class: 'field ai-credit' }, h('label', null, 'Credit'), h('span', null, used, usedMore), reset),
         h('div', { class: 'field' }, h('label', null, 'Monthly budget $', budget), h('label', null, 'renews on day', day)),
         h('p', { class: 'note' }, 'The counter adds up what each answer cost, from the token counts the API reports, in this browser. It does not see other devices or other uses of the same credit: the Console has the true balance. Requests stop when the budget is reached.'),
-        h('div', { class: 'field ai-boxes' }, box('run', 'Run what it writes straight away'), box('duck', 'Turn the song down while listening'), box('snap', 'Nudge hummed notes into the song\'s key')),
+        h('div', { class: 'field ai-boxes' }, box('run', 'Run what it writes straight away'), box('duck', 'Turn the song down while listening'), box('snap', 'Nudge hummed notes into the song\'s key'), box('phones', 'I am on headphones (take the microphone as it is)')),
         h('div', { class: 'field ai-boxes' }, speech ? box('wake', 'Start listening when I say') : h('span', { class: 'ai-verdict' }, 'This browser does not turn speech into words, so requests are typed. Humming works.'), speech ? phrase : null),
         h('p', { class: 'note' }, speech ? 'While the wake phrase is on, this tab keeps the microphone open and the browser\'s speech service hears everything said near it. Speech is turned into words by the browser (in Chrome, by Google); the hum is measured here and its sound goes nowhere.' : 'Chrome and Edge turn speech into words.'),
       ],
