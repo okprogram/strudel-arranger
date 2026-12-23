@@ -410,6 +410,9 @@ body.dragging, body.dragging * { user-select: none !important; -webkit-user-sele
 .lamp:hover { color: var(--ink); border-color: var(--ink-3); }
 .lamp.on { color: var(--ink); border-color: color-mix(in srgb, var(--c) 62%, transparent); background: color-mix(in srgb, var(--c) 13%, transparent); }
 .lamp.on i { opacity: .8; }
+/* another element is soloed: this one is on, but not sounding */
+.lamp.unheard { opacity: .45; }
+.lamp.unheard span { text-decoration: line-through; }
 .lamp.pending { animation: lampwait .32s steps(2) infinite; }
 .lamp.bad { border-style: dashed; border-color: var(--cherry); }
 @keyframes lampwait { 50% { border-color: var(--line-2); } }
@@ -1129,6 +1132,7 @@ function serializeProject(p) {
       live: !!e.live,
     })),
     loop: { ...p.loop },
+    soloLive: true, // saved by a version in which Solo is heard
     loopLive: true, // saved by a version in which the marked stretch of the ruler really loops
     view: { ...p.view },
     mode: p.mode,
@@ -1149,6 +1153,7 @@ function sanitizeProject(raw) {
   // would start looping out of the blue: it is taken away once.
   if (!raw.loopLive) p.loop = { on: false, a: 0, b: 0 };
   p.loopLive = true;
+  p.soloLive = true;
   p.name = String(p.name || 'Untitled');
   p.setup = String(p.setup ?? '');
   p.beatsPerCycle = clamp(Number(p.beatsPerCycle) || 4, 1, 32);
@@ -1170,7 +1175,7 @@ function sanitizeProject(raw) {
       code: String(e.code ?? ''),
       clips: Clips.norm((Array.isArray(e.clips) ? e.clips : []).filter((c) => Array.isArray(c) && c.length === 2).map((c) => [Math.max(0, +c[0] || 0), Math.max(0, +c[1] || 0)])),
       mute: !!e.mute,
-      solo: !!e.solo,
+      solo: !!e.solo && !!raw.soloLive, // an S left on from when it changed nothing would now silence the rest: cleared once
       volume: clamp(Number(e.volume ?? 1), 0, 2),
       live: e.live !== false,
     });
@@ -2926,7 +2931,10 @@ const Engine = {
     // Audition: only the element being edited, whatever the timeline, mute or solo say.
     if (this.audition && !x) return el.id === App.selId ? [[-Infinity, Infinity]] : [];
     const code = project.mode === 'code';
-    if ((!code || x) && (el.mute || (solo && !el.solo))) return []; // in Code mode the underscore is the mute
+    // Solo is a way of listening, not a change to the song: while any element is soloed, only the soloed ones sound,
+    // in every view. (It did nothing to the sound of a script until Dec 2026: the button lit up and that was all.)
+    if (solo && !el.solo) return [];
+    if ((!code || x) && el.mute) return []; // in Code mode the underscore is the mute
     if (x) {
       const lo = Math.max(a, x.from);
       const hi = Math.min(b, x.to);
@@ -10427,7 +10435,7 @@ const App = {
       const name = h('span', { class: 'trk-name', title: 'Double-click to rename' }, el.name);
       const flag = h('span', { hidden: true });
       const m = h('button', { class: 'tog m', title: 'Mute (M)', onclick: stopEv(() => this.setMute(el, !el.mute)) }, 'M');
-      const s = h('button', { class: 'tog s', title: 'Solo', onclick: stopEv(() => this.setSolo(el, !el.solo)) }, 'S');
+      const s = h('button', { class: 'tog s', title: 'Solo: hear only this element (and any others with S on). Click again to hear everything.', onclick: stopEv(() => this.setSolo(el, !el.solo)) }, 'S');
       const vol = h('input', {
         class: 'trk-vol',
         type: 'range',
@@ -10534,6 +10542,7 @@ const App = {
       ref.lamp.lastChild.textContent = label;
       ref.lamp.hidden = !inScript;
       ref.lamp.classList.toggle('on', !!el.live);
+      ref.lamp.classList.toggle('unheard', solo && !el.solo); // another element is soloed: this one is not sounding
       ref.lamp.classList.toggle('bad', !!err);
       ref.lamp.setAttribute('aria-pressed', String(!!el.live));
       ref.lamp.title = err ? this.errText(err) : `${label} is ${el.live ? 'on' : 'off'}. Click to switch it ${el.live ? 'off' : 'on'}: the same as ${el.live ? 'typing' : 'deleting'} the _ in front of its label.`;
@@ -11544,7 +11553,7 @@ const App = {
         h('p', null, h('b', null, 'The code is the song.'), ' It is one Strudel script, as on strudel.cc. Every pattern has a label, such as kick: or $:. Type an underscore in front of a label to mute it, delete it to bring the pattern back, then run: the Run button sits in the bottom right corner of the code. The coloured lamps above the code do the same with a click. While it plays, the change waits for the next bar so it lands in time.'),
         h('p', null, h('b', null, 'Timeline, Code, Beat grid.'), ' The three buttons at the right show or hide the three panels, in the order they sit on screen. Any mix works, and one always stays. While the timeline or the pads are open beside the code, the pattern your cursor is in is tinted in its colour, and clicking a pattern in the timeline jumps to its code.'),
         h('p', null, h('b', null, 'Record'), ' captures that performance. When you stop, a timeline block appears at the top of the script: one row per pattern, one step per bar, 1 plays and 0 rests. It is ordinary Strudel, so you can edit the rows by hand and the script still runs on strudel.cc. Delete the block to go back to switching by hand.'),
-        h('p', null, h('b', null, 'Timeline'), ' opens that block as rows of clips above the code: drag along a row to draw, drag a clip to move it, drag its edges to resize, double-click or Alt-drag to erase. Drawing and typing change the same thing. Drag along the bar numbers to loop a stretch of the song, and double-click them to clear it. Past its last bar the song comes round again, and the playhead with it. Add element, under the last row, makes a new pattern: blank, from a starting point, or from Strudel code you paste in.'),
+        h('p', null, h('b', null, 'Timeline'), ' opens that block as rows of clips above the code: drag along a row to draw, drag a clip to move it, drag its edges to resize, double-click or Alt-drag to erase. Drawing and typing change the same thing. S on a row lets you hear that element on its own (several rows can have it on); the others are struck through while it is. Drag along the bar numbers to loop a stretch of the song, and double-click them to clear it. Past its last bar the song comes round again, and the playhead with it. Add element, under the last row, makes a new pattern: blank, from a starting point, or from Strudel code you paste in.'),
         h('p', null, h('b', null, 'Beat grid'), ' opens pads below the code: tap them on and off to program a looping beat, one row per sound. Each row is a line such as s("bd").struct("x ~ ~ ~ x ~ ~ ~"); tapping a pad rewrites that step and you hear it at once, and typing an x lights the pad. Slide across pads to fill a run. Every pattern with such rows shows at once, and the names at the top hide or show each one. The row name changes the sound, + Row adds one, and Steps sets how finely a bar is divided.'),
         AI.shown()
           ? h('p', null, h('b', null, 'AI'), ', beside Add element, adds by voice. Say what you want, and to give it a tune end with "that goes" or "like this" and sing it: "add a piano element that goes", then the tune. Your words appear as you speak, the bar says Sing it, the sung notes are caught and put on the beat, and what Claude writes is typed into the script and played. It reads the whole script first, so what it adds fits the song, and it can place a part on certain bars ("only from bar 9"). Undo in the bar takes it out again. A tune on its own needs no AI: its notes go in directly. What you say is checked for sense as it is written down (requests are about beats, basses and the parts of your song, not about bread) and then read once more by Claude, which knows the song. Settings and the credit counter are under ··· then AI.')
